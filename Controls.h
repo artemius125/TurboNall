@@ -1,4 +1,5 @@
 #import <AppKit/NSButton.h>
+#import <AppKit/NSSearchField.h>
 #import <AppKit/NSPopUpButton.h>
 #import <AppKit/NSOpenPanel.h>
 #import <AppKit/NSTableView.h>
@@ -54,6 +55,9 @@ static void powerChanged(void *unused){
 @interface App : NSObject <NSApplicationDelegate,NSTableViewDataSource,NSTableViewDelegate>{
     NSMutableDictionary *options;
     NSTextField *sample,*sample2,*filter,*groupField;
+    NSBox *previewBackground;
+    NSTextField *snippetHint;
+    NSButton *snippetDelete,*snippetAdd,*snippetInsert;
     NSButton *favorite; NSPopUpButton *tagChoice;
     NSArray *visible,*baseline;
     BOOL rebuilding;
@@ -62,7 +66,8 @@ static void powerChanged(void *unused){
     Terminal *snippetTarget;
     NSWindow *prefs,*book;
     NSPopUpButton *renderChoice,*sizeChoice;
-    NSButton *pingButton;
+    NSButton *pingButton,*removeProfile,*saveProfile,*joinProfile,*consoleProfile,*filesProfile,*portCheck,*keyButton;
+    NSTextField *addressHint,*emptyResults;
     NSTextField *powerLabel,*titleField,*hostField,*portField,*keyField,*feedback;
     NSTableView *list;
     NSMutableArray *hosts;
@@ -70,6 +75,9 @@ static void powerChanged(void *unused){
     NSTask *pingTask;
     NSString *pingTarget;
 }
+-(void)updateProfileButtons;
+-(void)clearAddressHint;
+-(BOOL)validateHost:(NSString*)host port:(NSString*)number;
 -(void)persist;
 -(NSDictionary*)profile;
 -(BOOL)allowDiscard;
@@ -83,6 +91,9 @@ static void powerChanged(void *unused){
 -(void)pingDone:(NSNotification*)note;
 -(void)openProfile:(NSDictionary*)d sftp:(BOOL)sftp;
 @end
+static CGFloat preferenceInset(NSInteger page){
+    return page==0?80:page==2?104:page==3?144:0;
+}
 static NSColor *styleColor(unsigned x){
     return [NSColor colorWithDeviceRed:(x>>16)/255.f green:((x>>8)&255)/255.f blue:(x&255)/255.f alpha:1];
 }

@@ -38,7 +38,13 @@
     if(!matches)[self collectMatches];
     NSInteger n=[matches length]/sizeof(NSRange);
     matchIndex=n?(matchIndex+1)%n:-1;
-    [matchStatus release];matchStatus=[[NSString alloc]initWithFormat:@"  ·  %ld из %ld",(long)matchIndex+1,(long)n];
+    [matchStatus release];
+    if(n)matchStatus=[[NSString alloc]initWithFormat:@"  ·  %ld из %ld",(long)matchIndex+1,(long)n];
+    else{
+        NSString *q=queryText;
+        if([q length]>24)q=[[q substringWithRange:[q rangeOfComposedCharacterSequencesForRange:NSMakeRange(0,23)]]stringByAppendingString:@"…"];
+        matchStatus=[[NSString alloc]initWithFormat:@"  ·  Не найдено «%@»",q];
+    }
     updateCaption(self);
     if(!n){NSBeep();return;}
     NSRange hit=((const NSRange*)[matches bytes])[matchIndex];

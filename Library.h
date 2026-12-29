@@ -10,7 +10,7 @@
 -(BOOL)windowShouldClose:(id)window{
     if(window!=book)return YES;
     if(![self allowDiscard])return NO;
-    [self rememberFields];[self blank:nil];return YES;
+    [self rememberFields];[self blank:window];return YES;
 }
 -(BOOL)tableView:(NSTableView*)table shouldSelectRow:(NSInteger)row{
     return rebuilding||row==[list selectedRow]||[self allowDiscard];
@@ -29,7 +29,7 @@
         NSString *s=[NSString stringWithFormat:@"%@ %@ %@ %@",profileTitle(d),[d objectForKey:@"Host"],[d objectForKey:@"Group"]?:@"",[[d objectForKey:@"Star"]boolValue]?@"★":@""];
         if(![q length]||[s rangeOfString:q options:NSCaseInsensitiveSearch].location!=NSNotFound)[a addObject:d];
     }
-    if(sender&&old&&![a containsObject:old]&&![self allowDiscard]){[filter setStringValue:@""];[self refreshList:nil];return;}
+    if(sender&&(!old||[a indexOfObjectIdenticalTo:old]==NSNotFound)&&![self allowDiscard]){[filter setStringValue:@""];[self refreshList:nil];return;}
     [a sortUsingDescriptors:[NSArray arrayWithObjects:
         [[[NSSortDescriptor alloc]initWithKey:@"Star" ascending:NO]autorelease],
         [[[NSSortDescriptor alloc]initWithKey:@"Group" ascending:YES]autorelease],
@@ -38,9 +38,29 @@
     rebuilding=YES;[visible release];visible=[a copy];[list deselectAll:nil];[list reloadData];
     if(row!=NSNotFound)[list selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];
     rebuilding=NO;
-    if(sender&&old&&row==NSNotFound){[self rememberFields];[self blank:nil];[book makeFirstResponder:filter];}
+    [emptyResults setHidden:[a count]>0||![q length]];
+    if(sender&&row==NSNotFound){
+        [self rememberFields];
+        if([a count])[list selectRowIndexes:[NSIndexSet indexSetWithIndex:0]byExtendingSelection:NO];
+        else{
+            [self blank:nil];
+            if([q length])[feedback setStringValue:@"Измените запрос или нажмите «Добавить»."];
+        }
+        [book makeFirstResponder:filter];
+    }
+    [self updateProfileButtons];
 }
--(void)controlTextDidChange:(NSNotification*)n{if([n object]==filter)[self refreshList:filter];}
+// AppKit can signal the search field cancel button via its action instead
+// of a field-editor change. Avoid handling the same clear twice.
+-(void)searchAction:(id)sender{
+    if(![[filter stringValue]length]&&(![emptyResults isHidden]||[visible count]!=[hosts count]))
+        [self refreshList:filter];
+}
+-(void)controlTextDidChange:(NSNotification*)n{
+    if([n object]==filter)[self refreshList:filter];
+    else if([n object]==snippetField)[self updateSnippetButtons];
+    else if([n object]==hostField||[n object]==portField){[self clearAddressHint];[self updateProfileButtons];}
+}
 -(void)exportFile:(id)sender{
     NSSavePanel *panel=[NSSavePanel savePanel];
     [panel setMessage:@"Сохраняются адреса и пути к ключам. Сами ключи не копируются."];
@@ -77,7 +97,7 @@
 }
 -(void)checkPort:(id)sender{
     NSString *h=[[trim([hostField stringValue])componentsSeparatedByString:@"@"]lastObject],*p=trim([portField stringValue]);
-    if(!addressOK(h,p)){[feedback setStringValue:@"Проверьте адрес и порт"];return;}
+    if(![self validateHost:h port:p])return;
     [feedback setStringValue:@"Проверка TCP…"];
     [NSThread detachNewThreadSelector:@selector(portWorker:) toTarget:self withObject:[NSArray arrayWithObjects:@"-z",@"-w",@"4",h,[p length]?p:@"22",nil]];
 }

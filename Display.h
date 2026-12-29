@@ -22,6 +22,7 @@ extern void glTexParameteri(unsigned,unsigned,int),glTexImage2D(unsigned,int,int
 extern void glTexSubImage2D(unsigned,int,int,int,int,int,unsigned,unsigned,const void*);
 extern void glBegin(unsigned),glEnd(void),glTexCoord2i(int,int),glVertex2i(int,int);
 extern unsigned glGetError(void);
+extern void glScissor(int,int,int,int),glDisable(unsigned);
 static BOOL onMains(void){
     CFTypeRef info=IOPSCopyPowerSourcesInfo();
     if(!info)return NO;
@@ -55,7 +56,7 @@ static void detachGL(Presenter *p){
 }
 // Keep the identical Core Text raster in both modes. GPU mode presents it
 // directly into the window, without a framebuffer readback.
-static BOOL present(Presenter *p,NSView *view,Frame *f,int left,int top,unsigned bg){
+static BOOL present(Presenter *p,NSView *view,Frame *f,int left,int top,unsigned bg,int edge,unsigned accent){
     if(p->failed||!f->valid)return NO;
     const unsigned textureRect=0x84f5;
     if(!p->gl){
@@ -83,6 +84,11 @@ static BOOL present(Presenter *p,NSView *view,Frame *f,int left,int top,unsigned
     glViewport(0,0,vw,vh);glMatrixMode(5889);glLoadIdentity();glOrtho(0,vw,0,vh,-1,1);
     glMatrixMode(5888);glLoadIdentity();
     glClearColor((bg>>16)/255.f,((bg>>8)&255)/255.f,(bg&255)/255.f,1);glClear(16384);
+    if(edge>=0){
+        glEnable(0x0c11);glScissor(edge,top-28,2,28);
+        glClearColor((accent>>16)/255.f,((accent>>8)&255)/255.f,(accent&255)/255.f,1);
+        glClear(16384);glDisable(0x0c11);
+    }
     glBegin(7);
     glTexCoord2i(0,0);glVertex2i(left,top);
     glTexCoord2i(w,0);glVertex2i(left+w,top);

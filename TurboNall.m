@@ -23,6 +23,7 @@
 #include <sys/wait.h>
 #include <fcntl.h>
 #include <errno.h>
+#include <math.h>
 #include "vterm.h"
 
 #include "Frame.h"
@@ -58,7 +59,8 @@ static NSString *startProgram=nil,*remote=nil,*port=nil;
     VTerm *vt;
     VTermScreen *screen;
     int fd,pid,cols,rows,px,cw,ch,offset,first,last,shape;
-    BOOL cursor,mouse,alt,dragging,isSSH;
+    BOOL cursor,mouse,alt,dragging,isSSH,highContrast;
+    unsigned readable[256];
     NSMutableArray *tiles;
     NSMutableData *packet,*payload;
     NSMutableDictionary *params;
@@ -148,6 +150,27 @@ static int query(const char *leader,const long args[],int n,const char *intermed
     char b[64];int l=snprintf(b,sizeof b,"\033[%d;%d;%dt",a-10,y,x);output(b,l,t);return 1;
 }
 static VTermStateFallbacks extra={.osc=osc,.apc=kitty,.dcs=sixel,.csi=query};
+// Optional contrast correction is restricted to indexed ink on the default
+// background. Keep RGB, application backgrounds and the VTerm palette intact.
+static double linearComponent(unsigned value){
+    double x=(value&255)/255.;
+    return x<=.04045?x/12.92:pow((x+.055)/1.055,2.4);
+}
+static double luminance(unsigned x){
+    return .2126*linearComponent(x>>16)+.7152*linearComponent(x>>8)+.0722*linearComponent(x);
+}
+static unsigned readableInk(unsigned fg,unsigned bg){
+    double base=luminance(bg)+.05;
+    unsigned end=base>.23?0:255;
+    for(unsigned i=0;i<=32;i++){
+        unsigned result=0;
+        for(int shift=0;shift<=16;shift+=8)
+            result|=((((fg>>shift)&255)*(32-i)+end*i)/32)<<shift;
+        double inkLevel=luminance(result)+.05;
+        if(inkLevel>=4.5*base||base>=4.5*inkLevel)return result;
+    }
+    return fg;
+}
 static VTermColor color(unsigned x){VTermColor c;vterm_color_rgb(&c,x>>16,x>>8,x);return c;}
 static unsigned rgb(VTermScreen *s,VTermColor c){
     vterm_screen_convert_color_to_rgb(s,&c);
@@ -245,6 +268,10 @@ static NSString *glyph(VTermScreenCell c){
     unsigned dark[]={0x202632,0xf57886,0x83d8aa,0xecc582,0x75afff,0xcba6ff,0x66d4db,0xd7e2ee,0x758499,0xff99a5,0xa0eac0,0xffda98,0x9bc5ff,0xe1baff,0x95edf1,0xffffff};
     unsigned light[]={0x18202c,0xa52a38,0x20613a,0x875500,0x12488a,0x672099,0x00646a,0x546370,0x707070,0xc52c38,0x128734,0x936300,0x2659bb,0x893eb5,0x007788,0xffffff};
     for(int i=0;i<16;i++){VTermColor c=color(theme==2?light[i]:dark[i]);vterm_state_set_palette_color(vterm_obtain_state(vt),i,&c);}
+    highContrast=[Defaults boolForKey:@"Contrast"];
+    if(highContrast)for(int i=0;i<256;i++){
+        VTermColor c;vterm_color_indexed(&c,i);readable[i]=readableInk(rgb(screen,c),BG);
+    }
 }
 -(void)changeSize:(int)x{
     discardFrame(&canvas);[font release];px=MAX(10,MIN(x,36));[self metrics];[self layoutGrid];[self setNeedsDisplay:YES];
@@ -374,8 +401,10 @@ static NSString *glyph(VTermScreenCell c){
         else {
             if(pid>0 && isSSH){
                 [self stopIO];close(fd);fd=-1;pid=0;
-                const char *msg="\r\n\033[0m[Сеанс завершён. ⌘W — закрыть, ⌘R — повторить.]\r\n";
-                vterm_input_write(vt,msg,strlen(msg));vterm_screen_flush_damage(screen);[self refreshFrame];
+                const char *msg="\r\n\033[0m[Сеанс завершён. ⌘W — закрыть, ⌘R — переподключиться.]\r\n";
+                if(matches)[self clearFind:nil];
+                vterm_input_write(vt,msg,strlen(msg));vterm_screen_flush_damage(screen);
+                cursor=NO;[self refreshFrame];
                 [self setNeedsDisplay:YES];return;
             }
             closeTerminal(self);return;
@@ -570,8 +599,8 @@ static NSMenu *menu(NSString *name){
 #include "Library.h"
 #include "Profiles.h"
 -(void)installRecent:(NSMenu*)m{
-    recent=[[NSMenu alloc] initWithTitle:@"Недавние SSH"];
-    [[m addItemWithTitle:@"Недавние SSH" action:NULL keyEquivalent:@""] setSubmenu:recent];
+    recent=[[NSMenu alloc] initWithTitle:@"Недавние подключения"];
+    [[m addItemWithTitle:@"Недавние подключения" action:NULL keyEquivalent:@""] setSubmenu:recent];
 }
 -(void)openDirectory:(id)sender{
     NSOpenPanel *p=[NSOpenPanel openPanel];[p setCanChooseDirectories:YES];[p setCanChooseFiles:NO];
@@ -607,7 +636,7 @@ static NSMenu *menu(NSString *name){
     Workspace *w=currentWorkspace();
     if(!w){[m addItemWithTitle:@"Нет открытых вкладок" action:NULL keyEquivalent:@""];return;}
     for(NSTabViewItem *item in [w->tabs tabViewItems]){
-        NSMenuItem *entry=[m addItemWithTitle:[item label] action:@selector(selectListedTab:) keyEquivalent:@""];
+        NSMenuItem *entry=[m addItemWithTitle:([w->fullLabels objectForKey:[item identifier]]?:[item label]) action:@selector(selectListedTab:) keyEquivalent:@""];
         [entry setTarget:w];[entry setRepresentedObject:[item identifier]];
         if(item==[w->tabs selectedTabViewItem])[entry setState:NSOnState];
     }
@@ -638,7 +667,10 @@ static NSMenu *menu(NSString *name){
         NSString *host=[[h stringValue] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
         NSString *num=[p stringValue];
         if(!addressOK(host,num)){
-            [a setInformativeText:@"Проверьте адрес сервера и порт (1–65535)."];continue;
+            BOOL badPort=!addressOK(@"host",num);
+            [a setInformativeText:badPort?@"Введите порт от 1 до 65535 или оставьте поле пустым.":@"Проверьте адрес сервера."];
+            NSTextField *invalid=badPort?p:h;
+            [[a window]setInitialFirstResponder:invalid];[invalid selectText:nil];continue;
         }
         [defaults setObject:host forKey:@"Host"];[defaults setObject:num forKey:@"Port"];
         [self openProfile:[NSDictionary dictionaryWithObjectsAndKeys:host,@"Name",host,@"Host",num,@"Port",nil] sftp:NO];break;
@@ -690,7 +722,7 @@ int main(int argc,char **argv){
     NSMenu *tabList=[[[NSMenu alloc]initWithTitle:@"Все вкладки"]autorelease];
     [tabList setDelegate:(id)app];
     [[m addItemWithTitle:@"Все вкладки" action:NULL keyEquivalent:@""]setSubmenu:tabList];
-    [[m addItemWithTitle:@"Скрыть или показать вкладки" action:@selector(toggleStrip:) keyEquivalent:@"t"]setKeyEquivalentModifierMask:NSCommandKeyMask|NSShiftKeyMask];
+    [[m addItemWithTitle:@"Скрыть вкладки" action:@selector(toggleStrip:) keyEquivalent:@"t"]setKeyEquivalentModifierMask:NSCommandKeyMask|NSShiftKeyMask];
     [m addItem:[NSMenuItem separatorItem]];
     [[m addItemWithTitle:@"Закрыть панель или вкладку" action:@selector(closeActive:) keyEquivalent:@"w"]setTarget:app];
     [[m addItemWithTitle:@"Закрыть окно" action:@selector(performClose:) keyEquivalent:@"w"]setKeyEquivalentModifierMask:NSCommandKeyMask|NSShiftKeyMask];
@@ -715,7 +747,7 @@ int main(int argc,char **argv){
     for(NSString *path in [NSArray arrayWithObjects:@"/usr/bin/top",@"/usr/bin/vim",@"/usr/bin/nano",@"/usr/bin/screen",@"/opt/local/bin/python3.12",@"/opt/local/bin/htop",@"/opt/local/bin/tmux",@"/opt/local/bin/mc",@"/opt/local/bin/nvim",nil]){
         if(![[NSFileManager defaultManager]isExecutableFileAtPath:path])continue;
         NSMenuItem *item=[m addItemWithTitle:[path lastPathComponent] action:@selector(openTool:) keyEquivalent:@""];
-        [item setTarget:app];[item setRepresentedObject:path];
+        [item setTarget:app];[item setRepresentedObject:path];[item setToolTip:@"Запустить в новом окне терминала"];
     }
     m=menu(@"Окно");[NSApp setWindowsMenu:m];
     [m addItemWithTitle:@"Свернуть" action:@selector(performMiniaturize:) keyEquivalent:@"m"];

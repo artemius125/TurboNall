@@ -26,9 +26,11 @@ static NSString *profileTitle(NSDictionary *d){
 @interface Workspace : NSWindow <NSTabViewDelegate,NSWindowDelegate>{
 @public NSTabView *tabs;
     BOOL hideStrip;
+    NSMutableDictionary *fullLabels;
     NSUInteger nextNumber;
 }
 -(void)layoutTabs;
+-(void)fitLabels;
 -(void)closePane:(id)sender;
 -(void)focusPane:(Terminal*)t;
 -(Terminal*)active;
@@ -44,6 +46,7 @@ static Workspace *newWorkspace(void){
     Workspace *w=[[Workspace alloc]initWithContentRect:NSMakeRect(0,0,MIN(1100,frame.size.width-40),MIN(650,frame.size.height-48))
         styleMask:NSTitledWindowMask|NSClosableWindowMask|NSMiniaturizableWindowMask|NSResizableWindowMask backing:NSBackingStoreBuffered defer:NO];
     [w setMinSize:NSMakeSize(360,190)];[w setAlphaValue:opacity()];
+    w->fullLabels=[NSMutableDictionary new];
     w->tabs=[[[NSTabView alloc]initWithFrame:[[w contentView]bounds]]autorelease];
     [w->tabs setControlSize:NSSmallControlSize];
     [w->tabs setFont:[NSFont systemFontOfSize:[NSFont smallSystemFontSize]]];
@@ -63,20 +66,56 @@ static void updateCaption(id obj){
     if(![d count]&&[t->caption length]&&![t->caption isEqual:@"Локальный"])
         name=[t->caption lastPathComponent];
     if([[t->session objectForKey:@"SFTP"] boolValue])name=[@"SFTP · " stringByAppendingString:name];
-    if([name length]>34)name=[[name substringToIndex:33]stringByAppendingString:@"…"];
+
     NSTabViewItem *item=[w->tabs selectedTabViewItem];
     NSString *label=name;
     if(![d count]&&[name isEqual:@"Локальный"])
         label=[NSString stringWithFormat:@"Локальный %@",[item identifier]];
-    if(![[item label]isEqual:label])[item setLabel:label];
+    if(!item)return;
+    if(![[w->fullLabels objectForKey:[item identifier]]isEqual:label]){
+        [w->fullLabels setObject:label forKey:[item identifier]];[w fitLabels];
+    }
     NSString *extra=[t->caption length]&&![name isEqual:t->caption]?[NSString stringWithFormat:@" — %@",t->caption]:@"";
     NSString *title=![d count]&&[name isEqual:@"Локальный"]?@"TurboNall":[@"TurboNall — " stringByAppendingString:name];
-    [w setTitle:[NSString stringWithFormat:@"%@%@%@",title,extra,t->matchStatus?:@""]];
+    if([w->tabs numberOfTabViewItems]>1||[[[item view]subviews]count]>1)
+        title=[@"TurboNall — " stringByAppendingString:label];
+    [w setTitle:[NSString stringWithFormat:@"%@%@%@",title,t->matchStatus?:@"",extra]];
 }
 static void closeTerminal(id obj){
     Terminal *t=obj;[(Workspace*)t->owner removeTerminal:t];
 }
+// AppKit truncates at the tail. Fit local labels first, keeping the unique number.
+static NSString *fitTabLabel(NSString *label,CGFloat width,NSDictionary *attrs){
+    if(![label hasPrefix:@"Локальный "]||[label sizeWithAttributes:attrs].width<=width)return label;
+    NSString *number=[label substringFromIndex:[@"Локальный " length]];
+    for(NSString *prefix in [NSArray arrayWithObjects:@"Лок. ",@"Л. ",@"",nil]){
+        NSString *s=[prefix stringByAppendingString:number];
+        if([s sizeWithAttributes:attrs].width<=width)return s;
+    }
+    return number;
+}
 @implementation Workspace
+-(void)dealloc{[fullLabels release];[super dealloc];}
+-(void)fitLabels{
+    NSInteger count=[tabs numberOfTabViewItems];if(!count)return;
+    CGFloat budget=floor(NSWidth([[self contentView]bounds])/count)-28;
+    NSDictionary *attrs=[NSDictionary dictionaryWithObject:[tabs font] forKey:NSFontAttributeName];
+    for(NSTabViewItem *item in [tabs tabViewItems]){
+        NSString *full=[fullLabels objectForKey:[item identifier]];
+        if(!full)continue;
+        NSString *s=fitTabLabel(full,budget,attrs);
+        if(![[item label]isEqual:s])[item setLabel:s];
+    }
+}
+-(void)windowDidResize:(NSNotification*)note{[self fitLabels];}
+-(BOOL)validateMenuItem:(NSMenuItem*)item{
+    if([item action]==@selector(toggleStrip:)){
+        [item setTitle:hideStrip?@"Показать вкладки":@"Скрыть вкладки"];
+        return [tabs numberOfTabViewItems]>1;
+    }
+    if([item action]==@selector(reconnect:)){Terminal *t=[self active];return t&&t->isSSH;}
+    return [super validateMenuItem:item];
+}
 -(BOOL)confirmClosing:(NSArray*)panes title:(NSString*)title{
     BOOL warn=[panes count]>1;
     for(Terminal *t in panes){
@@ -108,7 +147,7 @@ static void closeTerminal(id obj){
         frame.size.width+=NSWidth(bounds)-NSWidth(content);
         frame.size.height+=bottom;
     }
-    [tabs setFrame:frame];
+    [tabs setFrame:frame];[self fitLabels];
     [[[tabs selectedTabViewItem]view]setFrame:[tabs contentRect]];
     [tabs setNeedsDisplay:YES];
 }
@@ -167,13 +206,14 @@ static void closeTerminal(id obj){
     if([[g subviews]count]==1&&[tabs numberOfTabViewItems]==1){[self close];return;}
     [t windowWillClose:nil];t->owner=nil;[t removeFromSuperview];
     if([[g subviews]count])[g adjustSubviews];
-    else for(NSTabViewItem *item in [tabs tabViewItems])if([item view]==g){[tabs removeTabViewItem:item];[self layoutTabs];break;}
+    else for(NSTabViewItem *item in [tabs tabViewItems])if([item view]==g){[fullLabels removeObjectForKey:[item identifier]];[tabs removeTabViewItem:item];[self layoutTabs];break;}
     [self focusPane:[self active]];
 }
 -(void)reconnect:(id)sender{
     Terminal *old=[self active];
     if(!old||!old->isSSH){NSBeep();return;}
-    if(old->fd>=0&&NSRunAlertPanel(@"Перезапустить подключение?",@"Текущий сеанс будет закрыт.",@"Отмена",@"Перезапустить",nil)!=NSAlertAlternateReturn)return;
+    NSString *host=[[old->session objectForKey:@"Profile"]objectForKey:@"Host"]?:old->caption;
+    if(old->fd>=0&&NSRunAlertPanel([NSString stringWithFormat:@"Переподключиться к %@?",host],@"Текущий сеанс будет закрыт.",@"Отмена",@"Переподключиться",nil)!=NSAlertAlternateReturn)return;
     prepareSession([old->session objectForKey:@"Profile"],[[old->session objectForKey:@"SFTP"]boolValue]);
     NSSplitView *g=(NSSplitView*)[old superview];
     Terminal *t=[[[Terminal alloc]initWithFrame:[old frame]]autorelease];

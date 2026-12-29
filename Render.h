@@ -28,6 +28,9 @@
         VTermScreenCell *a=&d->cell;
         d->fg=VTERM_COLOR_IS_DEFAULT_FG(&a->fg)?FG:rgb(screen,a->fg);
         d->bg=VTERM_COLOR_IS_DEFAULT_BG(&a->bg)?BG:rgb(screen,a->bg);
+        if(highContrast&&!a->attrs.reverse&&VTERM_COLOR_IS_DEFAULT_BG(&a->bg)&&
+           VTERM_COLOR_IS_INDEXED(&a->fg)&&!VTERM_COLOR_IS_DEFAULT_FG(&a->fg))
+            d->fg=readable[a->fg.indexed.idx];
         if(a->attrs.reverse){unsigned tmp=d->fg;d->fg=d->bg;d->bg=tmp;}
         if(marks&&[marks containsIndex:([history count]-offset)*cols+i]){d->bg=0xf5c764;d->fg=0x141414;}
         if(first>=0&&i>=MIN(first,last)&&i<=MAX(first,last)){d->bg=0x34537e;d->fg=0xffffff;}
@@ -101,8 +104,14 @@
     if(!vt)return;
     if(!canvas.valid||first>=0||offset||manualChange){[self refreshFrame];manualChange=NO;}
     int top=[self bounds].size.height-PAD;
-    if(!offset&&![tiles count]&&[[self window]alphaValue]>=1&&wantsGPU()&&present(&presenter,self,&canvas,PAD,top,BG))return;
+    // A short mark in the existing gutter, always on the active side of a divider.
+    int edge=-1;
+    NSArray *panes=[[self superview]subviews];
+    if([panes count]>1&&[owner firstResponder]==self)
+        edge=[panes objectAtIndex:0]==self?(int)NSWidth([self bounds])-2:0;
+    if(!offset&&![tiles count]&&[[self window]alphaValue]>=1&&wantsGPU()&&present(&presenter,self,&canvas,PAD,top,BG,edge,FG))return;
     detachGL(&presenter);
+    if(edge>=0){ink(g,FG);CGContextFillRect(g,CGRectMake(edge,top-28,2,28));}
     if(canvas.valid){
         CGImageRef pic=CGBitmapContextCreateImage(canvas.ctx);
         CGContextDrawImage(g,CGRectMake(PAD,top-canvas.height,canvas.width,canvas.height),pic);

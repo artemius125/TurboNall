@@ -13,47 +13,88 @@
         [list setDataSource:self];[list setDelegate:self];[list setTarget:self];[list setDoubleAction:@selector(join:)];
         [sc setDocumentView:list];[v addSubview:sc];
         button(v,self,14,68,114,@"Добавить",@selector(blank:));
-        button(v,self,124,68,115,@"Удалить",@selector(remove:));
+        emptyResults=label(v,28,400,194,@"Ничего не найдено",13,NO);[emptyResults setHidden:YES];
+        removeProfile=button(v,self,124,68,115,@"Удалить",@selector(remove:));
         label(v,260,464,410,@"Профиль подключения",15,YES);
         label(v,260,426,100,@"Название",13,NO);
         titleField=field(v,360,428,344,@"Например, Домашний сервер");
         label(v,260,385,96,@"Адрес",13,NO);
         hostField=field(v,360,387,262,@"user@host или SSH alias");
         portField=field(v,632,387,72,@"Порт");
-        label(v,360,360,352,@"По умолчанию порт берётся из настроек OpenSSH.",11,NO);
+        addressHint=label(v,360,360,352,@"",11,NO);
+        [hostField setDelegate:(id)self];[portField setDelegate:(id)self];
         label(v,260,324,95,@"SSH-ключ",13,NO);
         keyField=field(v,360,326,233,@"Из ~/.ssh/config или SSH Agent");
-        button(v,self,595,320,114,@"Выбрать…",@selector(chooseKey:));
+        keyButton=button(v,self,595,320,114,@"Выбрать…",@selector(chooseKey:));
         label(v,260,295,451,@"Сохраняется только путь к ключу. Пароль запрашивает OpenSSH.",11,NO);
         divider(v,260,197,445);
         pingButton=button(v,self,253,154,100,@"Ping",@selector(ping:));
         feedback=label(v,260,120,445,@"",12,NO);
-        button(v,self,253,68,237,@"Импорт из ~/.ssh/config",@selector(importHosts:));
-        button(v,self,574,68,135,@"Сохранить",@selector(save:));
+        NSPopUpButton *actions=[[[NSPopUpButton alloc]initWithFrame:NSMakeRect(17,15,216,26) pullsDown:YES]autorelease];
+        [actions addItemWithTitle:@"Импорт и экспорт"];
+        NSMenu *m=[actions menu];
+        [[m addItemWithTitle:@"Импорт из ~/.ssh/config" action:@selector(importHosts:) keyEquivalent:@""]setTarget:self];
+        [[m addItemWithTitle:@"Импорт из файла…" action:@selector(importFile:) keyEquivalent:@""]setTarget:self];
+        [m addItem:[NSMenuItem separatorItem]];
+        [[m addItemWithTitle:@"Экспорт…" action:@selector(exportFile:) keyEquivalent:@""]setTarget:self];
+        [v addSubview:actions];
+        saveProfile=button(v,self,574,68,135,@"Сохранить",@selector(save:));
         divider(v,20,55,685);
-        button(v,self,303,12,126,@"SFTP (CLI)",@selector(transfer:));
-        [button(v,self,555,12,154,@"Подключиться",@selector(join:))setKeyEquivalent:@"\r"];
-        filter=field(v,20,434,214,@"Поиск по имени, группе, ★");[filter setDelegate:(id)self];
+        label(v,260,14,55,@"SFTP",13,NO);
+        consoleProfile=button(v,self,314,12,116,@"Консоль",@selector(transfer:));
+        joinProfile=button(v,self,555,12,154,@"Подключиться",@selector(join:));[joinProfile setKeyEquivalent:@"\r"];
+        filter=[[[NSSearchField alloc]initWithFrame:NSMakeRect(20,434,214,23)]autorelease];
+        [[filter cell]setPlaceholderString:@"Имя, группа, ★"];
+        [filter setDelegate:(id)self];[filter setTarget:self];[filter setAction:@selector(searchAction:)];
+        [v addSubview:filter];
         label(v,260,261,91,@"Группа",13,NO);
         groupField=field(v,360,262,344,@"Например, Работа");
         label(v,260,222,90,@"Метка",13,NO);
         tagChoice=popup(v,360,222,164,[NSArray arrayWithObjects:@"Без метки",@"● Production",@"● Dev",@"● Test",nil]);
         favorite=button(v,self,546,220,155,@"★ Избранное",NULL);[favorite setButtonType:NSSwitchButton];
-        button(v,self,13,12,156,@"Импорт файла…",@selector(importFile:));
-        button(v,self,166,12,130,@"Экспорт…",@selector(exportFile:));
-        button(v,self,350,154,197,@"Проверить порт SSH",@selector(checkPort:));
-        button(v,self,425,12,132,@"Файлы SFTP…",@selector(files:));
+        portCheck=button(v,self,350,154,197,@"Проверить порт SSH",@selector(checkPort:));
+        filesProfile=button(v,self,429,12,121,@"Файлы…",@selector(files:));
         [book setInitialFirstResponder:hostField];[self refreshList:nil];
         if([hosts count])[list selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
         else [self blank:nil];
     }
     [book makeKeyAndOrderFront:nil];
 }
+-(void)clearAddressHint{
+    [addressHint setStringValue:@"По умолчанию порт берётся из настроек OpenSSH."];
+    [addressHint setTextColor:[NSColor darkGrayColor]];
+}
+-(BOOL)validateHost:(NSString*)host port:(NSString*)number{
+    if(addressOK(host,number)){[self clearAddressHint];return YES;}
+    BOOL badPort=!addressOK(@"host",number);
+    [addressHint setTextColor:styleColor(0xa52a38)];
+    [addressHint setStringValue:badPort?@"Введите порт от 1 до 65535 или оставьте поле пустым.":@"Проверьте адрес сервера или псевдоним SSH."];
+    [feedback setStringValue:@""];
+    NSTextField *field=badPort?portField:hostField;
+    [book makeFirstResponder:field];[field selectText:nil];return NO;
+}
+-(void)updateProfileButtons{
+    BOOL selected=[list selectedRow]>=0;
+    BOOL editing=selected||![trim([filter stringValue])length];
+    BOOL ready=editing&&[trim([hostField stringValue])length]>0;
+    [removeProfile setEnabled:selected];
+    for(NSControl *c in [NSArray arrayWithObjects:titleField,hostField,portField,keyField,keyButton,groupField,tagChoice,favorite,nil])
+        [c setEnabled:editing];
+    for(NSControl *c in [NSArray arrayWithObjects:saveProfile,joinProfile,consoleProfile,filesProfile,portCheck,nil])
+        [c setEnabled:ready];
+    [pingButton setEnabled:ready&&!pingTask];
+}
 -(NSInteger)numberOfRowsInTableView:(NSTableView*)table{return [visible count];}
 -(id)tableView:(NSTableView*)table objectValueForTableColumn:(NSTableColumn*)column row:(NSInteger)row{
     NSDictionary *d=[visible objectAtIndex:row];
-    NSString *g=[d objectForKey:@"Group"];
-    return [NSString stringWithFormat:@"%@%@%@",[[d objectForKey:@"Star"]boolValue]?@"★ ":@"",[g length]?[g stringByAppendingString:@" / "]:@"",profileTitle(d)];
+    return [NSString stringWithFormat:@"%@%@%@",[[d objectForKey:@"Star"]boolValue]?@"★ ":@"",
+        [[d objectForKey:@"Tag"]length]?@"● ":@"",[d objectForKey:@"Name"]];
+}
+-(NSString*)tableView:(NSTableView*)table toolTipForCell:(NSCell*)cell rect:(NSRectPointer)rect tableColumn:(NSTableColumn*)column row:(NSInteger)row mouseLocation:(NSPoint)mouse{
+    if(row<0||row>=(NSInteger)[visible count])return nil;
+    NSDictionary *d=[visible objectAtIndex:row];
+    NSString *group=[d objectForKey:@"Group"];
+    return [NSString stringWithFormat:@"%@%@ — %@",[group length]?[group stringByAppendingString:@" / "]:@"",profileTitle(d),[d objectForKey:@"Host"]];
 }
 -(void)tableViewSelectionDidChange:(NSNotification*)note{
     if(rebuilding)return;
@@ -64,14 +105,17 @@
     [tagChoice selectItemAtIndex:MAX(0,[tagChoice indexOfItemWithTitle:[d objectForKey:@"Tag"]?:@""])];
     [titleField setStringValue:[d objectForKey:@"Name"]];[hostField setStringValue:[d objectForKey:@"Host"]];
     [portField setStringValue:[d objectForKey:@"Port"]?:@""];[keyField setStringValue:[d objectForKey:@"Key"]?:@""];
-    [feedback setStringValue:@""];[self rememberFields];
+    [feedback setStringValue:@""];[self rememberFields];[self clearAddressHint];[self updateProfileButtons];
 }
 -(void)blank:(id)sender{
     if(![self allowDiscard])return;
+    if(sender&&[[filter stringValue]length]){[filter setStringValue:@""];[self refreshList:nil];}
     [groupField setStringValue:@""];[favorite setState:0];[tagChoice selectItemAtIndex:0];
     [list deselectAll:nil];[titleField setStringValue:@""];[hostField setStringValue:@""];
     [portField setStringValue:@""];[keyField setStringValue:@""];[feedback setStringValue:@"Новый профиль"];
-    [self rememberFields];[book makeFirstResponder:titleField];
+    [self rememberFields];[self clearAddressHint];[self updateProfileButtons];
+    if([trim([filter stringValue])length])[feedback setStringValue:@"Выберите профиль или нажмите «Добавить»."];
+    else [book makeFirstResponder:titleField];
 }
 -(void)chooseKey:(id)sender{
     NSOpenPanel *p=[NSOpenPanel openPanel];[p setCanChooseDirectories:NO];[p setAllowsMultipleSelection:NO];
@@ -85,7 +129,7 @@
 -(NSDictionary*)profile{
     NSString *h=trim([hostField stringValue]),*n=trim([portField stringValue]),*k=trim([keyField stringValue]);
     NSString *name=trim([titleField stringValue]);
-    if(!addressOK(h,n)){[feedback setStringValue:@"Проверьте адрес и порт (1–65535)."];return nil;}
+    if(![self validateHost:h port:n])return nil;
     BOOL dir=NO;
     if([k length]&&(![[k stringByExpandingTildeInPath] isAbsolutePath]||![[NSFileManager defaultManager]fileExistsAtPath:[k stringByExpandingTildeInPath] isDirectory:&dir]||dir)){
         [feedback setStringValue:@"Выберите существующий файл ключа."];return nil;
@@ -103,7 +147,9 @@
 }
 -(void)remove:(id)sender{
     NSInteger i=[list selectedRow];if(i<0)return;
-    if(NSRunAlertPanel(@"Удалить профиль?",@"Файл ключа и настройки OpenSSH останутся на диске.",@"Удалить",@"Отменить",nil)!=NSAlertDefaultReturn)return;
+    NSDictionary *d=[visible objectAtIndex:i];
+    NSString *question=[NSString stringWithFormat:@"Удалить профиль «%@»?",[d objectForKey:@"Name"]];
+    if(NSRunAlertPanel(question,@"Сервер %@. Файл ключа и настройки OpenSSH останутся на диске.",@"Отменить",@"Удалить",nil,[d objectForKey:@"Host"])!=NSAlertAlternateReturn)return;
     [hosts removeObjectIdenticalTo:[visible objectAtIndex:i]];[self rememberFields];[self persist];[self blank:nil];
 }
 -(void)importHosts:(id)sender{
@@ -139,7 +185,7 @@
     [[NSNotificationCenter defaultCenter] removeObserver:self name:NSTaskDidTerminateNotification object:pingTask];
     BOOL ok=note&&[pingTask terminationStatus]==0;
     [feedback setStringValue:[NSString stringWithFormat:@"%@ — %@",pingTarget,ok?@"есть ответ":@"нет ответа ICMP"]];
-    [pingButton setEnabled:YES];[pingTask release];pingTask=nil;
+    [pingTask release];pingTask=nil;[self updateProfileButtons];
 }
 -(void)join:(id)sender{NSDictionary *d=[self profile];if(d){[book orderOut:nil];[self openProfile:d sftp:NO];}}
 -(void)transfer:(id)sender{NSDictionary *d=[self profile];if(d){[book orderOut:nil];[self openProfile:d sftp:YES];}}
@@ -163,8 +209,14 @@
 }
 -(void)rebuildRecent{
     [recent removeAllItems];
-    for(NSDictionary *d in [Defaults arrayForKey:@"Recent"]){
-        NSMenuItem *item=[recent addItemWithTitle:[d objectForKey:@"Name"] action:@selector(again:) keyEquivalent:@""];
+    NSArray *connections=[Defaults arrayForKey:@"Recent"];
+    for(NSDictionary *d in connections){
+        NSString *name=[d objectForKey:@"Name"];
+        for(NSDictionary *other in connections)if(other!=d&&[[other objectForKey:@"Name"]isEqual:name]){
+            NSString *p=[d objectForKey:@"Port"];
+            name=[NSString stringWithFormat:@"%@ — %@%@",name,[d objectForKey:@"Host"],[p length]?[@":" stringByAppendingString:p]:@""];break;
+        }
+        NSMenuItem *item=[recent addItemWithTitle:name action:@selector(again:) keyEquivalent:@""];
         [item setTarget:self];[item setRepresentedObject:d];
     }
     if([recent numberOfItems])[recent addItem:[NSMenuItem separatorItem]];
