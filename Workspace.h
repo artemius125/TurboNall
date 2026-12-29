@@ -1,4 +1,3 @@
-#import <AppKit/NSButton.h>
 static BOOL addressOK(NSString *host,NSString *number){
     NSArray *parts=[host componentsSeparatedByString:@"@"];
     if(![host length]||[parts count]>2||[host length]>300)return NO;
@@ -26,11 +25,11 @@ static NSString *profileTitle(NSDictionary *d){
 }
 @interface Workspace : NSWindow <NSTabViewDelegate,NSWindowDelegate>{
 @public NSTabView *tabs;
-    NSButton *addTabButton;
     BOOL hideStrip;
+    NSUInteger nextNumber;
 }
--(void)installTabButton;
 -(void)layoutTabs;
+-(void)closePane:(id)sender;
 -(void)focusPane:(Terminal*)t;
 -(Terminal*)active;
 -(void)addSession:(BOOL)split;
@@ -51,7 +50,6 @@ static Workspace *newWorkspace(void){
     [w->tabs setAutoresizingMask:NSViewWidthSizable|NSViewHeightSizable];
     [[w contentView]addSubview:w->tabs];[w layoutTabs];
     [w->tabs setDelegate:w];[w setDelegate:w];
-    [w installTabButton];
     [w setAcceptsMouseMovedEvents:YES];[w center];
     if(![w setFrameAutosaveName:@"AirTermMain"]&&currentWorkspace())
         [w setFrame:NSOffsetRect([currentWorkspace() frame],16,-16) display:NO];
@@ -66,7 +64,11 @@ static void updateCaption(id obj){
         name=[t->caption lastPathComponent];
     if([[t->session objectForKey:@"SFTP"] boolValue])name=[@"SFTP · " stringByAppendingString:name];
     if([name length]>34)name=[[name substringToIndex:33]stringByAppendingString:@"…"];
-    [[w->tabs selectedTabViewItem]setLabel:name];
+    NSTabViewItem *item=[w->tabs selectedTabViewItem];
+    NSString *label=name;
+    if(![d count]&&[name isEqual:@"Локальный"])
+        label=[NSString stringWithFormat:@"Локальный %@",[item identifier]];
+    if(![[item label]isEqual:label])[item setLabel:label];
     NSString *extra=[t->caption length]&&![name isEqual:t->caption]?[NSString stringWithFormat:@" — %@",t->caption]:@"";
     NSString *title=![d count]&&[name isEqual:@"Локальный"]?@"TurboNall":[@"TurboNall — " stringByAppendingString:name];
     [w setTitle:[NSString stringWithFormat:@"%@%@%@",title,extra,t->matchStatus?:@""]];
@@ -75,23 +77,21 @@ static void closeTerminal(id obj){
     Terminal *t=obj;[(Workspace*)t->owner removeTerminal:t];
 }
 @implementation Workspace
--(void)openLocalTab:(id)sender{[self addSession:NO];}
--(void)installTabButton{
-    // Snow Leopard has no titlebar accessory API. Anchor to the same
-    // view as the standard window controls, outside the terminal grid.
-    NSButton *close=[self standardWindowButton:NSWindowCloseButton];
-    NSView *bar=[close superview];
-    NSRect rect=NSMakeRect(NSMaxX([bar bounds])-36,round(NSMidY([close frame]))-10,30,20);
-    addTabButton=[[[NSButton alloc]initWithFrame:rect]autorelease];
-    [addTabButton setAutoresizingMask:NSViewMinXMargin|([bar isFlipped]?NSViewMaxYMargin:NSViewMinYMargin)];
-    [addTabButton setBezelStyle:NSTexturedRoundedBezelStyle];
-    [[addTabButton cell]setControlSize:NSSmallControlSize];
-    [addTabButton setTitle:@"Новая вкладка"];
-    [addTabButton setImage:[NSImage imageNamed:NSImageNameAddTemplate]];
-    [addTabButton setImagePosition:NSImageOnly];
-    [addTabButton setToolTip:@"Новая вкладка (⌘T)"];
-    [addTabButton setTarget:self];[addTabButton setAction:@selector(openLocalTab:)];
-    [bar addSubview:addTabButton];
+-(BOOL)confirmClosing:(NSArray*)panes title:(NSString*)title{
+    BOOL warn=[panes count]>1;
+    for(Terminal *t in panes){
+        if(t->fd<0)continue;
+        pid_t foreground=tcgetpgrp(t->fd);
+        if(t->isSSH||t->alt||(foreground>0&&foreground!=t->pid))warn=YES;
+    }
+    if(!warn)return YES;
+    NSString *msg=[panes count]>1?[NSString stringWithFormat:@"Будут закрыты все сеансы (%ld).",(long)[panes count]]:@"Соединение или запущенная программа могут прерваться.";
+    return NSRunAlertPanel(title,@"%@",@"Отменить",@"Закрыть",nil,msg)==NSAlertAlternateReturn;
+}
+-(BOOL)windowShouldClose:(id)sender{return [self confirmClosing:[self terminals] title:@"Закрыть окно?"];}
+-(void)closePane:(id)sender{
+    Terminal *t=[self active];if(!t)return;
+    if([self confirmClosing:[NSArray arrayWithObject:t] title:@"Закрыть сеанс?"])[self removeTerminal:t];
 }
 -(void)layoutTabs{
     BOOL show=[tabs numberOfTabViewItems]>1&&!hideStrip;
@@ -111,6 +111,10 @@ static void closeTerminal(id obj){
     [tabs setFrame:frame];
     [[[tabs selectedTabViewItem]view]setFrame:[tabs contentRect]];
     [tabs setNeedsDisplay:YES];
+}
+-(void)selectListedTab:(NSMenuItem*)sender{
+    if([tabs indexOfTabViewItemWithIdentifier:[sender representedObject]]!=NSNotFound)
+        [tabs selectTabViewItemWithIdentifier:[sender representedObject]];
 }
 -(void)toggleStrip:(id)sender{
     hideStrip=!hideStrip;[self layoutTabs];[self focusPane:[self active]];
@@ -135,7 +139,7 @@ static void closeTerminal(id obj){
 -(void)addSession:(BOOL)split{
     NSSplitView *group=(NSSplitView*)[[tabs selectedTabViewItem]view];
     if(!split||!group){
-        NSTabViewItem *item=[[[NSTabViewItem alloc]initWithIdentifier:nil]autorelease];
+        NSTabViewItem *item=[[[NSTabViewItem alloc]initWithIdentifier:[NSNumber numberWithUnsignedInteger:++nextNumber]]autorelease];
         group=[[[NSSplitView alloc]initWithFrame:[tabs contentRect]]autorelease];
         [group setVertical:YES];[group setDividerStyle:NSSplitViewDividerStyleThin];
         [item setView:group];[item setLabel:profileTitle(launchProfile)];

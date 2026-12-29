@@ -602,9 +602,19 @@ static NSMenu *menu(NSString *name){
     Workspace *w=currentWorkspace();
     if(w)[w addSession:NO];else [self newWindow:nil];
 }
+-(void)menuNeedsUpdate:(NSMenu*)m{
+    [m removeAllItems];
+    Workspace *w=currentWorkspace();
+    if(!w){[m addItemWithTitle:@"Нет открытых вкладок" action:NULL keyEquivalent:@""];return;}
+    for(NSTabViewItem *item in [w->tabs tabViewItems]){
+        NSMenuItem *entry=[m addItemWithTitle:[item label] action:@selector(selectListedTab:) keyEquivalent:@""];
+        [entry setTarget:w];[entry setRepresentedObject:[item identifier]];
+        if(item==[w->tabs selectedTabViewItem])[entry setState:NSOnState];
+    }
+}
 -(void)closeActive:(id)sender{
     Workspace *w=currentWorkspace();
-    if(w)closeTerminal([w active]);else [[NSApp keyWindow]performClose:nil];
+    if(w)[w closePane:nil];else [[NSApp keyWindow]performClose:nil];
 }
 -(NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)app{
     if(![self allowDiscard])return NSTerminateCancel;
@@ -669,20 +679,27 @@ int main(int argc,char **argv){
     [m addItem:[NSMenuItem separatorItem]];
     [m addItemWithTitle:@"Скрыть TurboNall" action:@selector(hide:) keyEquivalent:@"h"];
     [m addItemWithTitle:@"Завершить TurboNall" action:@selector(terminate:) keyEquivalent:@"q"];
-    m=menu(@"Сеанс");[[m addItemWithTitle:@"Новое окно" action:@selector(newWindow:) keyEquivalent:@"n"] setTarget:app];
+    m=menu(@"Терминал");
+    [[m addItemWithTitle:@"Новое окно" action:@selector(newWindow:) keyEquivalent:@"n"]setTarget:app];
+    [[m addItemWithTitle:@"Новая вкладка" action:@selector(newTab:) keyEquivalent:@"t"]setTarget:app];
     [[m addItemWithTitle:@"Открыть папку…" action:@selector(openDirectory:) keyEquivalent:@"o"]setTarget:app];
+    [m addItemWithTitle:@"Разделить вкладку" action:@selector(splitPane:) keyEquivalent:@"d"];
     [m addItem:[NSMenuItem separatorItem]];
+    [m addItemWithTitle:@"Предыдущая вкладка" action:@selector(previousTab:) keyEquivalent:@"["];
+    [m addItemWithTitle:@"Следующая вкладка" action:@selector(nextTab:) keyEquivalent:@"]"];
+    NSMenu *tabList=[[[NSMenu alloc]initWithTitle:@"Все вкладки"]autorelease];
+    [tabList setDelegate:(id)app];
+    [[m addItemWithTitle:@"Все вкладки" action:NULL keyEquivalent:@""]setSubmenu:tabList];
+    [[m addItemWithTitle:@"Скрыть или показать вкладки" action:@selector(toggleStrip:) keyEquivalent:@"t"]setKeyEquivalentModifierMask:NSCommandKeyMask|NSShiftKeyMask];
+    [m addItem:[NSMenuItem separatorItem]];
+    [[m addItemWithTitle:@"Закрыть панель или вкладку" action:@selector(closeActive:) keyEquivalent:@"w"]setTarget:app];
+    [[m addItemWithTitle:@"Закрыть окно" action:@selector(performClose:) keyEquivalent:@"w"]setKeyEquivalentModifierMask:NSCommandKeyMask|NSShiftKeyMask];
+    m=menu(@"Сеанс");
     [[m addItemWithTitle:@"Серверы…" action:@selector(showBook:) keyEquivalent:@"b"]setTarget:app];
     [[m addItemWithTitle:@"Подключиться по SSH…" action:@selector(connectSSH:) keyEquivalent:@"k"] setTarget:app];
-    [[m addItemWithTitle:@"Новая вкладка" action:@selector(newTab:) keyEquivalent:@"t"]setTarget:app];
-    [m addItemWithTitle:@"Разделить вкладку" action:@selector(splitPane:) keyEquivalent:@"d"];
-    [m addItemWithTitle:@"Следующая вкладка" action:@selector(nextTab:) keyEquivalent:@"]"];
-    [m addItemWithTitle:@"Предыдущая вкладка" action:@selector(previousTab:) keyEquivalent:@"["];
     [m addItemWithTitle:@"Переподключиться" action:@selector(reconnect:) keyEquivalent:@"r"];
     [app installRecent:m];
     [[m addItemWithTitle:@"Показать ~/.ssh в Finder" action:@selector(openConfig:) keyEquivalent:@""]setTarget:app];
-    [m addItem:[NSMenuItem separatorItem]];
-    [[m addItemWithTitle:@"Закрыть панель или вкладку" action:@selector(closeActive:) keyEquivalent:@"w"]setTarget:app];
     m=menu(@"Правка");[m addItemWithTitle:@"Скопировать" action:@selector(copy:) keyEquivalent:@"c"];
     [m addItemWithTitle:@"Вставить" action:@selector(paste:) keyEquivalent:@"v"];
     [m addItem:[NSMenuItem separatorItem]];
@@ -694,7 +711,6 @@ int main(int argc,char **argv){
     m=menu(@"Вид");[m addItemWithTitle:@"Увеличить шрифт" action:@selector(bigger:) keyEquivalent:@"="];
     [m addItemWithTitle:@"Уменьшить шрифт" action:@selector(smaller:) keyEquivalent:@"-"];
     [m addItemWithTitle:@"Исходный размер" action:@selector(normal:) keyEquivalent:@"0"];
-    [[m addItemWithTitle:@"Скрыть или показать вкладки" action:@selector(toggleStrip:) keyEquivalent:@"t"]setKeyEquivalentModifierMask:NSCommandKeyMask|NSShiftKeyMask];
     m=menu(@"Инструменты");
     for(NSString *path in [NSArray arrayWithObjects:@"/usr/bin/top",@"/usr/bin/vim",@"/usr/bin/nano",@"/usr/bin/screen",@"/opt/local/bin/python3.12",@"/opt/local/bin/htop",@"/opt/local/bin/tmux",@"/opt/local/bin/mc",@"/opt/local/bin/nvim",nil]){
         if(![[NSFileManager defaultManager]isExecutableFileAtPath:path])continue;

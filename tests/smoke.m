@@ -33,13 +33,7 @@ static void snapshot(NSWindow *w,NSString *name){
     printf("Single tab %dx%d at 1366x628\n",t->cols,t->rows);
     assert(t->cols==150&&t->rows==29);
     assert(NSEqualSizes([t bounds].size,[[w contentView]bounds].size));
-    NSButton *plus=w->addTabButton;
-    assert(plus&&[plus image]&&[plus window]==w);
-    NSView *bar=[plus superview];
-    NSRect r=[plus frame];
-    assert(NSMaxX(r)==NSMaxX([bar bounds])-6);
-    assert([bar hitTest:NSMakePoint(NSMidX(r),NSMidY(r))]==plus);
-    [plus performClick:nil];assert([w->tabs numberOfTabViewItems]==2);
+    [w addSession:NO];
     Terminal *second=[w active];
     assert(second->rows==28);
     printf("Two tabs %dx%d, pane %s\n",second->cols,second->rows,[NSStringFromRect([second bounds])UTF8String]);
@@ -48,8 +42,15 @@ static void snapshot(NSWindow *w,NSString *name){
     assert(NSMinX(pane)==0&&NSMinY(pane)==0&&NSMaxX(pane)==1366&&NSMaxY(pane)<628);
     [w toggleStrip:nil];assert(second->rows==29);
     [w toggleStrip:nil];assert(second->rows==28);
+    NSMenu *menu=[[[NSMenu alloc]initWithTitle:@"Все вкладки"]autorelease];
+    assert([w->tabs tabViewType]==NSTopTabsBezelBorder);
+    assert(![[[w->tabs tabViewItemAtIndex:0]label]isEqual:[[w->tabs tabViewItemAtIndex:1]label]]);
     [w previousTab:nil];assert(t->rows==second->rows);
-    [w removeTerminal:second];assert([w active]==t&&t->rows==29);
+    NSMenuItem *entry=[menu addItemWithTitle:@"2" action:NULL keyEquivalent:@""];
+    [entry setRepresentedObject:[[w->tabs tabViewItemAtIndex:1]identifier]];
+    [w selectListedTab:entry];assert([w active]==second);
+    [w closePane:nil];assert([w active]==t&&t->rows==29);
+    assert([w->tabs tabViewType]==NSNoTabsNoBorder);
     [w setContentSize:NSMakeSize(1100,650)];
     if(getenv("SNAPSHOTS")){
         NSData *bytes=[NSData dataWithContentsOfFile:@"preview.dat"];
@@ -64,7 +65,7 @@ static void snapshot(NSWindow *w,NSString *name){
     vterm_input_write(t->vt,line,strlen(line));vterm_screen_flush_damage(t->screen);
     t->queryText=[@"build" copy];[t findNext:nil];assert([t->matches length]==3*sizeof(NSRange));
     [t findNext:nil];assert(t->matchIndex==1);[t clearFind:nil];
-    [plus performClick:nil];[w splitPane:nil];assert([[w terminals]count]==3);
+    [w addSession:NO];[w splitPane:nil];assert([[w terminals]count]==3);
     snapshot(w,@"tabs.png");
     [w previousTab:nil];assert([w active]==t);
     [w nextTab:nil];assert([w active]!=t);[w removeTerminal:[w active]];assert([[w terminals]count]==2);
