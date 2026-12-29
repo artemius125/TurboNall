@@ -29,10 +29,26 @@ static void snapshot(NSWindow *w,NSString *name){
     [self preferences:nil];[self resetOptions:self];[self apply:nil];assert(theme==0);
     Workspace *w=newWorkspace();[w addSession:NO];[w makeKeyAndOrderFront:nil];
     Terminal *t=[w active];assert(t&&t->vt);
+    [w setFrame:NSMakeRect(0,96,1366,650) display:YES];
+    printf("Single tab %dx%d at 1366x628\n",t->cols,t->rows);
+    assert(t->cols==150&&t->rows==29);
+    assert(NSEqualSizes([t bounds].size,[[w contentView]bounds].size));
+    [w addSession:NO];
+    Terminal *second=[w active];
+    assert(second->rows==28);
+    printf("Two tabs %dx%d, pane %s\n",second->cols,second->rows,[NSStringFromRect([second bounds])UTF8String]);
+    assert(second->cols==150);
+    NSRect pane=[second convertRect:[second bounds] toView:[w contentView]];
+    assert(NSMinX(pane)==0&&NSMinY(pane)==0&&NSMaxX(pane)==1366&&NSMaxY(pane)<628);
+    [w toggleStrip:nil];assert(second->rows==29);
+    [w toggleStrip:nil];assert(second->rows==28);
+    [w previousTab:nil];assert(t->rows==second->rows);
+    [w removeTerminal:second];assert([w active]==t&&t->rows==29);
+    [w setContentSize:NSMakeSize(1100,650)];
     if(getenv("SNAPSHOTS")){
         NSData *bytes=[NSData dataWithContentsOfFile:@"preview.dat"];
         if([bytes length]){
-            [w setContentSize:NSMakeSize(810,521)];
+            [w setContentSize:NSMakeSize(810,450)];
             vterm_input_write(t->vt,[bytes bytes],[bytes length]);vterm_screen_flush_damage(t->screen);
             [t refreshFrame];snapshot(w,@"terminal.png");vterm_screen_reset(t->screen,1);
             [w setContentSize:NSMakeSize(1100,650)];

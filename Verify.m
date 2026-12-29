@@ -1,6 +1,6 @@
 #include <time.h>
-#define W 1100
-#define H 602
+#define W (1080+2*PAD)
+#define H (568+2*PAD)
 static void put(Terminal*t,char*s){vterm_input_write(t->vt,s,strlen(s));}
 int main(){
  NSAutoreleasePool *pool=[NSAutoreleasePool new];
@@ -35,7 +35,7 @@ int main(){
  }
  vterm_screen_flush_damage(t->screen);
  clock_t begin=clock();
- NSRect rect=(mode==2&&k)?NSMakeRect(0,H-10-21,W,21):[t bounds];
+ NSRect rect=(mode==2&&k)?NSMakeRect(0,H-PAD-21,W,21):[t bounds];
  CGContextSaveGState(ctx);CGContextClipToRect(ctx,NSRectToCGRect(rect));[t original:rect];CGContextRestoreGState(ctx);CGContextFlush(ctx);
  clock_t middle=clock();
  [t refreshFrame];CGContextFlush(t->canvas.ctx);
@@ -43,7 +43,7 @@ int main(){
  if(!mode||k){count++;times[0]+=middle-begin;times[1]+=end-middle;}
  int differences=0;
  for(int y=0;y<567;y++){
- unsigned *old=(unsigned*)pix+(y+10)*W+10,*updated=(unsigned*)t->canvas.pixels+y*1080;
+ unsigned *old=(unsigned*)pix+(y+PAD)*W+PAD,*updated=(unsigned*)t->canvas.pixels+y*1080;
  if(memcmp(old,updated,1080*4))for(int x=0;x<1080;x++)if(old[x]!=updated[x]){
  if(!differences&&!bad)printf("mismatch mode %d frame %d at %d,%d %x %x\n",mode,k,x,y,old[x],updated[x]);
  differences++;

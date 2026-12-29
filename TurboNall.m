@@ -43,7 +43,7 @@ static int theme,caretColor,caretShape,spacing;
 static NSDictionary *launchProfile;
 static void closeTerminal(id t);
 static void updateCaption(id t);
-#define PAD 10
+#define PAD 4
 static int historyLimit(void){
     int values[]={1000,4000,10000,20000};
     return values[[[NSUserDefaults standardUserDefaults] integerForKey:@"HistoryIndex"]&3];
@@ -694,6 +694,7 @@ int main(int argc,char **argv){
     m=menu(@"Вид");[m addItemWithTitle:@"Увеличить шрифт" action:@selector(bigger:) keyEquivalent:@"="];
     [m addItemWithTitle:@"Уменьшить шрифт" action:@selector(smaller:) keyEquivalent:@"-"];
     [m addItemWithTitle:@"Исходный размер" action:@selector(normal:) keyEquivalent:@"0"];
+    [[m addItemWithTitle:@"Скрыть или показать вкладки" action:@selector(toggleStrip:) keyEquivalent:@"t"]setKeyEquivalentModifierMask:NSCommandKeyMask|NSShiftKeyMask];
     m=menu(@"Инструменты");
     for(NSString *path in [NSArray arrayWithObjects:@"/usr/bin/top",@"/usr/bin/vim",@"/usr/bin/nano",@"/usr/bin/screen",@"/opt/local/bin/python3.12",@"/opt/local/bin/htop",@"/opt/local/bin/tmux",@"/opt/local/bin/mc",@"/opt/local/bin/nvim",nil]){
         if(![[NSFileManager defaultManager]isExecutableFileAtPath:path])continue;

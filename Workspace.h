@@ -25,7 +25,10 @@ static NSString *profileTitle(NSDictionary *d){
 }
 @interface Workspace : NSWindow <NSTabViewDelegate,NSWindowDelegate>{
 @public NSTabView *tabs;
+    BOOL hideStrip;
 }
+-(void)layoutTabs;
+-(void)focusPane:(Terminal*)t;
 -(Terminal*)active;
 -(void)addSession:(BOOL)split;
 -(void)removeTerminal:(Terminal*)t;
@@ -40,7 +43,11 @@ static Workspace *newWorkspace(void){
         styleMask:NSTitledWindowMask|NSClosableWindowMask|NSMiniaturizableWindowMask|NSResizableWindowMask backing:NSBackingStoreBuffered defer:NO];
     [w setMinSize:NSMakeSize(360,190)];[w setAlphaValue:opacity()];
     w->tabs=[[[NSTabView alloc]initWithFrame:[[w contentView]bounds]]autorelease];
-    [w setContentView:w->tabs];[w->tabs setDelegate:w];[w setDelegate:w];
+    [w->tabs setControlSize:NSSmallControlSize];
+    [w->tabs setFont:[NSFont systemFontOfSize:[NSFont smallSystemFontSize]]];
+    [w->tabs setAutoresizingMask:NSViewWidthSizable|NSViewHeightSizable];
+    [[w contentView]addSubview:w->tabs];[w layoutTabs];
+    [w->tabs setDelegate:w];[w setDelegate:w];
     [w setAcceptsMouseMovedEvents:YES];[w center];
     if(![w setFrameAutosaveName:@"AirTermMain"]&&currentWorkspace())
         [w setFrame:NSOffsetRect([currentWorkspace() frame],16,-16) display:NO];
@@ -57,12 +64,35 @@ static void updateCaption(id obj){
     if([name length]>34)name=[[name substringToIndex:33]stringByAppendingString:@"…"];
     [[w->tabs selectedTabViewItem]setLabel:name];
     NSString *extra=[t->caption length]&&![name isEqual:t->caption]?[NSString stringWithFormat:@" — %@",t->caption]:@"";
-    [w setTitle:[NSString stringWithFormat:@"TurboNall — %@%@%@",name,extra,t->matchStatus?:@""]];
+    NSString *title=![d count]&&[name isEqual:@"Локальный"]?@"TurboNall":[@"TurboNall — " stringByAppendingString:name];
+    [w setTitle:[NSString stringWithFormat:@"%@%@%@",title,extra,t->matchStatus?:@""]];
 }
 static void closeTerminal(id obj){
     Terminal *t=obj;[(Workspace*)t->owner removeTerminal:t];
 }
 @implementation Workspace
+-(void)layoutTabs{
+    BOOL show=[tabs numberOfTabViewItems]>1&&!hideStrip;
+    NSTabViewType type=show?NSTopTabsBezelBorder:NSNoTabsNoBorder;
+    if([tabs tabViewType]!=type)[tabs setTabViewType:type];
+    NSRect frame=[[self contentView]bounds];
+    if(show){
+        // Keep the native tab buttons. Clip the bezel using AppKit's own
+        // insets so the terminal fills the sides and bottom on Snow Leopard.
+        NSRect content=[tabs contentRect],bounds=[tabs bounds];
+        frame.origin.x-=NSMinX(content);
+        CGFloat bottom=[tabs isFlipped]?NSMaxY(bounds)-NSMaxY(content):NSMinY(content);
+        frame.origin.y-=bottom;
+        frame.size.width+=NSWidth(bounds)-NSWidth(content);
+        frame.size.height+=bottom;
+    }
+    [tabs setFrame:frame];
+    [[[tabs selectedTabViewItem]view]setFrame:[tabs contentRect]];
+    [tabs setNeedsDisplay:YES];
+}
+-(void)toggleStrip:(id)sender{
+    hideStrip=!hideStrip;[self layoutTabs];[self focusPane:[self active]];
+}
 -(NSArray*)terminals{
     NSMutableArray *result=[NSMutableArray array];
     for(NSTabViewItem *item in [tabs tabViewItems])[result addObjectsFromArray:[[item view]subviews]];
@@ -77,6 +107,7 @@ static void closeTerminal(id obj){
     [self makeFirstResponder:t];[t setNeedsDisplay:YES];updateCaption(t);
 }
 -(void)tabView:(NSTabView*)v didSelectTabViewItem:(NSTabViewItem*)item{
+    [[item view]setFrame:[tabs contentRect]];
     [self focusPane:[self active]];
 }
 -(void)addSession:(BOOL)split{
@@ -86,7 +117,7 @@ static void closeTerminal(id obj){
         group=[[[NSSplitView alloc]initWithFrame:[tabs contentRect]]autorelease];
         [group setVertical:YES];[group setDividerStyle:NSSplitViewDividerStyleThin];
         [item setView:group];[item setLabel:profileTitle(launchProfile)];
-        [tabs addTabViewItem:item];[tabs selectTabViewItem:item];
+        [tabs addTabViewItem:item];[self layoutTabs];[tabs selectTabViewItem:item];
     }
     Terminal *t=[[[Terminal alloc]initWithFrame:[group bounds]]autorelease];
     t->owner=self;[group addSubview:t];[group adjustSubviews];[t start];
@@ -110,7 +141,7 @@ static void closeTerminal(id obj){
     if([[g subviews]count]==1&&[tabs numberOfTabViewItems]==1){[self close];return;}
     [t windowWillClose:nil];t->owner=nil;[t removeFromSuperview];
     if([[g subviews]count])[g adjustSubviews];
-    else for(NSTabViewItem *item in [tabs tabViewItems])if([item view]==g){[tabs removeTabViewItem:item];break;}
+    else for(NSTabViewItem *item in [tabs tabViewItems])if([item view]==g){[tabs removeTabViewItem:item];[self layoutTabs];break;}
     [self focusPane:[self active]];
 }
 -(void)reconnect:(id)sender{
