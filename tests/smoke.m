@@ -33,7 +33,13 @@ static void snapshot(NSWindow *w,NSString *name){
     printf("Single tab %dx%d at 1366x628\n",t->cols,t->rows);
     assert(t->cols==150&&t->rows==29);
     assert(NSEqualSizes([t bounds].size,[[w contentView]bounds].size));
-    [w addSession:NO];
+    NSButton *plus=w->addTabButton;
+    assert(plus&&[plus image]&&[plus window]==w);
+    NSView *bar=[plus superview];
+    NSRect r=[plus frame];
+    assert(NSMaxX(r)==NSMaxX([bar bounds])-6);
+    assert([bar hitTest:NSMakePoint(NSMidX(r),NSMidY(r))]==plus);
+    [plus performClick:nil];assert([w->tabs numberOfTabViewItems]==2);
     Terminal *second=[w active];
     assert(second->rows==28);
     printf("Two tabs %dx%d, pane %s\n",second->cols,second->rows,[NSStringFromRect([second bounds])UTF8String]);
@@ -58,7 +64,7 @@ static void snapshot(NSWindow *w,NSString *name){
     vterm_input_write(t->vt,line,strlen(line));vterm_screen_flush_damage(t->screen);
     t->queryText=[@"build" copy];[t findNext:nil];assert([t->matches length]==3*sizeof(NSRange));
     [t findNext:nil];assert(t->matchIndex==1);[t clearFind:nil];
-    [w addSession:NO];[w splitPane:nil];assert([[w terminals]count]==3);
+    [plus performClick:nil];[w splitPane:nil];assert([[w terminals]count]==3);
     snapshot(w,@"tabs.png");
     [w previousTab:nil];assert([w active]==t);
     [w nextTab:nil];assert([w active]!=t);[w removeTerminal:[w active]];assert([[w terminals]count]==2);

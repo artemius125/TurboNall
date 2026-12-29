@@ -1,3 +1,4 @@
+#import <AppKit/NSButton.h>
 static BOOL addressOK(NSString *host,NSString *number){
     NSArray *parts=[host componentsSeparatedByString:@"@"];
     if(![host length]||[parts count]>2||[host length]>300)return NO;
@@ -25,8 +26,10 @@ static NSString *profileTitle(NSDictionary *d){
 }
 @interface Workspace : NSWindow <NSTabViewDelegate,NSWindowDelegate>{
 @public NSTabView *tabs;
+    NSButton *addTabButton;
     BOOL hideStrip;
 }
+-(void)installTabButton;
 -(void)layoutTabs;
 -(void)focusPane:(Terminal*)t;
 -(Terminal*)active;
@@ -48,6 +51,7 @@ static Workspace *newWorkspace(void){
     [w->tabs setAutoresizingMask:NSViewWidthSizable|NSViewHeightSizable];
     [[w contentView]addSubview:w->tabs];[w layoutTabs];
     [w->tabs setDelegate:w];[w setDelegate:w];
+    [w installTabButton];
     [w setAcceptsMouseMovedEvents:YES];[w center];
     if(![w setFrameAutosaveName:@"AirTermMain"]&&currentWorkspace())
         [w setFrame:NSOffsetRect([currentWorkspace() frame],16,-16) display:NO];
@@ -71,6 +75,24 @@ static void closeTerminal(id obj){
     Terminal *t=obj;[(Workspace*)t->owner removeTerminal:t];
 }
 @implementation Workspace
+-(void)openLocalTab:(id)sender{[self addSession:NO];}
+-(void)installTabButton{
+    // Snow Leopard has no titlebar accessory API. Anchor to the same
+    // view as the standard window controls, outside the terminal grid.
+    NSButton *close=[self standardWindowButton:NSWindowCloseButton];
+    NSView *bar=[close superview];
+    NSRect rect=NSMakeRect(NSMaxX([bar bounds])-36,round(NSMidY([close frame]))-10,30,20);
+    addTabButton=[[[NSButton alloc]initWithFrame:rect]autorelease];
+    [addTabButton setAutoresizingMask:NSViewMinXMargin|([bar isFlipped]?NSViewMaxYMargin:NSViewMinYMargin)];
+    [addTabButton setBezelStyle:NSTexturedRoundedBezelStyle];
+    [[addTabButton cell]setControlSize:NSSmallControlSize];
+    [addTabButton setTitle:@"Новая вкладка"];
+    [addTabButton setImage:[NSImage imageNamed:NSImageNameAddTemplate]];
+    [addTabButton setImagePosition:NSImageOnly];
+    [addTabButton setToolTip:@"Новая вкладка (⌘T)"];
+    [addTabButton setTarget:self];[addTabButton setAction:@selector(openLocalTab:)];
+    [bar addSubview:addTabButton];
+}
 -(void)layoutTabs{
     BOOL show=[tabs numberOfTabViewItems]>1&&!hideStrip;
     NSTabViewType type=show?NSTopTabsBezelBorder:NSNoTabsNoBorder;
