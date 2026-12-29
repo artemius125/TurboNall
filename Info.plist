@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>TurboNal</string>
+<key>CFBundleIdentifier</key><string>local.airterm.Snow</string>
+<key>CFBundleIconFile</key><string>TurboNal.icns</string>
+<key>CFBundleName</key><string>TurboNal</string>
+<key>CFBundleDisplayName</key><string>TurboNal</string>
+<key>CFBundleDevelopmentRegion</key><string>ru</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>3.0</string>
+<key>CFBundleVersion</key><string>4</string>
+<key>LSMinimumSystemVersion</key><string>10.6</string>
+<key>NSServices</key><array><dict><key>NSMenuItem</key><dict><key>default</key><string>Открыть в TurboNal</string></dict><key>NSMessage</key><string>openFolder</string><key>NSPortName</key><string>TurboNal</string><key>NSSendTypes</key><array><string>NSFilenamesPboardType</string></array></dict></array></dict></plist>

@@ -1,0 +1,7 @@
+*.app/
+*.o
+*.dmg
+*.new
+.DS_Store
+*.dSYM/
+__pycache__/
