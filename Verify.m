@@ -17,7 +17,7 @@ int main(){
  if(mode==1){
  put(t,"\033[?1049l\033[?25l\033[48;2;10;10;10m\033[2J");
  for(int y=1;y<=27;y++){
- char s[400];snprintf(s,sizeof s,"\033[%d;4H\033[38;2;124;178;236m  %02d   \033[38;2;219;226;240mTurboNal   Привет, мир!    Build     ─────────   running   %%     0123456789",y,y);put(t,s);
+ char s[400];snprintf(s,sizeof s,"\033[%d;4H\033[38;2;124;178;236m  %02d   \033[38;2;219;226;240mTurboNall   Привет, мир!    Build     ─────────   running   %%     0123456789",y,y);put(t,s);
  }}
  double times[2]={0,0};int bad=0,count=0;
  for(int k=0;k<(mode?16:1000);k++){

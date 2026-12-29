@@ -7,7 +7,6 @@
 #import <AppKit/NSWorkspace.h>
 #import <AppKit/NSBox.h>
 #import <AppKit/NSText.h>
-#define Defaults [NSUserDefaults standardUserDefaults]
 static NSTextField *field(NSView *v,CGFloat x,CGFloat y,CGFloat w,NSString *hint){
     NSTextField *f=[[[NSTextField alloc] initWithFrame:NSMakeRect(x,y,w,23)] autorelease];
     [[f cell] setPlaceholderString:hint];[v addSubview:f];return f;
@@ -36,20 +35,16 @@ static NSWindow *panel(NSString *name,int w,int h){
     [p setTitle:name];[p setReleasedWhenClosed:NO];[p center];return p;
 }
 static NSString *trim(NSString *s){return [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];}
-static BOOL addressOK(NSString *host,NSString *number){
-    NSArray *parts=[host componentsSeparatedByString:@"@"];
-    if(![host length]||[parts count]>2||[host length]>300)return NO;
-    for(NSString *part in parts)if(![part length]||[part hasPrefix:@"-"])return NO;
-    if([host rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-@.:%_"] invertedSet]].location!=NSNotFound)return NO;
-    return ![number length]||([number length]<=5&&[number integerValue]>=1&&[number integerValue]<=65535&&[number rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"0123456789"] invertedSet]].location==NSNotFound);
-}
 static void settingsChanged(BOOL resize){
-    for(NSWindow *w in [NSApp windows]){
-        Terminal *t=[w contentView];
-        if(![t isKindOfClass:[Terminal class]])continue;
-        detachGL(&t->presenter);t->presenter.failed=NO;
-        if(resize)[t changeSize:(int)[Defaults integerForKey:@"Size"]];
-        [t setNeedsDisplay:YES];
+    loadStyle();
+    for(Workspace *w in [NSApp windows]){
+        if(![w isKindOfClass:[Workspace class]])continue;
+        [w setAlphaValue:opacity()];
+        for(Terminal *t in [w terminals]){
+            detachGL(&t->presenter);t->presenter.failed=NO;
+            if(resize){[t configureDisplay];[t changeSize:(int)[Defaults integerForKey:@"Size"]];}
+            [t setNeedsDisplay:YES];
+        }
     }
 }
 static void powerChanged(void *unused){
@@ -57,9 +52,17 @@ static void powerChanged(void *unused){
     if(!rendererMode())settingsChanged(NO);
 }
 @interface App : NSObject <NSApplicationDelegate,NSTableViewDataSource,NSTableViewDelegate>{
+    NSMutableDictionary *options;
+    NSTextField *sample,*sample2,*filter,*groupField;
+    NSButton *favorite; NSPopUpButton *tagChoice;
+    NSArray *visible,*baseline;
+    BOOL rebuilding;
+    NSTimer *statusTimer;
+    NSWindow *commands; NSTextField *snippetField; NSPopUpButton *snippetList;
+    Terminal *snippetTarget;
     NSWindow *prefs,*book;
-    NSPopUpButton *renderChoice,*sizeChoice,*historyChoice;
-    NSButton *agent,*startup,*pingButton;
+    NSPopUpButton *renderChoice,*sizeChoice;
+    NSButton *pingButton;
     NSTextField *powerLabel,*titleField,*hostField,*portField,*keyField,*feedback;
     NSTableView *list;
     NSMutableArray *hosts;
@@ -67,6 +70,11 @@ static void powerChanged(void *unused){
     NSTask *pingTask;
     NSString *pingTarget;
 }
+-(void)persist;
+-(NSDictionary*)profile;
+-(BOOL)allowDiscard;
+-(void)refreshList:(id)sender;
+-(void)preview:(id)sender;
 -(void)newWindow:(id)sender;
 -(void)showBook:(id)sender;
 -(void)rebuildRecent;
@@ -75,3 +83,6 @@ static void powerChanged(void *unused){
 -(void)pingDone:(NSNotification*)note;
 -(void)openProfile:(NSDictionary*)d sftp:(BOOL)sftp;
 @end
+static NSColor *styleColor(unsigned x){
+    return [NSColor colorWithDeviceRed:(x>>16)/255.f green:((x>>8)&255)/255.f blue:(x&255)/255.f alpha:1];
+}

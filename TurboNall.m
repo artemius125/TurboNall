@@ -29,8 +29,20 @@
 #include "Display.h"
 #import <AppKit/NSOpenPanel.h>
 #import <AppKit/NSWorkspace.h>
-#define BG 0x10151e
-#define FG 0xd7e2ee
+#import <AppKit/NSTabView.h>
+#import <AppKit/NSTabViewItem.h>
+#import <AppKit/NSSplitView.h>
+#import <AppKit/NSStringDrawing.h>
+#define Defaults [NSUserDefaults standardUserDefaults]
+static unsigned backgrounds[]={0x10151e,0x002b36,0xfaf8ef};
+static unsigned foregrounds[]={0xd7e2ee,0x93a1a1,0x263442};
+static unsigned carets[]={0x8de4d2,0xffac55,0x497ddd,0xec5365};
+static int theme,caretColor,caretShape,spacing;
+#define BG backgrounds[theme]
+#define FG foregrounds[theme]
+static NSDictionary *launchProfile;
+static void closeTerminal(id t);
+static void updateCaption(id t);
 #define PAD 10
 static int historyLimit(void){
     int values[]={1000,4000,10000,20000};
@@ -57,7 +69,14 @@ static NSString *startProgram=nil,*remote=nil,*port=nil;
     Frame canvas;
     Presenter presenter;
     NSString *queryText;
-    int queryRow;
+    NSDictionary *session;
+    NSWindow *owner;
+    NSString *caption,*matchStatus;
+    NSMutableIndexSet *marks;
+    NSMutableData *matches;
+    NSInteger matchIndex;
+    NSTimer *blinkTimer;
+    BOOL blinkOff;
     BOOL manualChange;
     int wake[2];
     BOOL monitoring;
@@ -66,6 +85,10 @@ static NSString *startProgram=nil,*remote=nil,*port=nil;
     int tailCount;
 }
 -(void)start;
+-(void)configureDisplay;
+-(void)clearFind:(id)sender;
+-(void)windowWillClose:(NSNotification*)n;
+-(void)insertTextSafely:(NSString*)s;
 -(void)showFind:(id)sender;
 -(void)refreshFrame;
 -(void)pollPTY:(id)sender;
@@ -84,7 +107,7 @@ static int prop(VTermProp p,VTermValue *v,void *u){
     case VTERM_PROP_TITLE:
         if(v->string.final && v->string.initial && v->string.len<200){
             NSString *s=[[[NSString alloc] initWithBytes:v->string.str length:v->string.len encoding:NSUTF8StringEncoding] autorelease];
-            if([s length])[[t window] setTitle:[@"TurboNal   —   " stringByAppendingString:s]];
+            if([s length]){[t->caption release];t->caption=[s copy];updateCaption(t);}
         }break;
     default:break;
     }return 1;
@@ -173,10 +196,18 @@ static NSString *glyph(VTermScreenCell c){
 }
 @implementation Terminal
 -(BOOL)acceptsFirstResponder{return YES;}
+-(BOOL)becomeFirstResponder{
+    if(vt)vterm_state_focus_in(vterm_obtain_state(vt));
+    blinkOff=NO;manualChange=YES;[self setNeedsDisplay:YES];return YES;
+}
+-(BOOL)resignFirstResponder{
+    if(vt)vterm_state_focus_out(vterm_obtain_state(vt));
+    manualChange=YES;[self setNeedsDisplay:YES];return YES;
+}
 -(void)metrics{
     font=[NSFont fontWithName:face size:px]?:[NSFont fontWithName:@"Menlo" size:px];
     [font retain];
-    cw=ceil(px*.60);ch=ceil(px*1.35);
+    cw=ceil(px*.60);ch=ceil(px*1.35)+spacing;
     [cache removeAllObjects];
 }
 -(void)layoutGrid{
@@ -184,6 +215,7 @@ static NSString *glyph(VTermScreenCell c){
     NSSize size=[self bounds].size;
     int x=MAX(10,(int)(size.width-2*PAD)/cw),y=MAX(3,(int)(size.height-2*PAD)/ch);
     if(x==cols&&y==rows)return;
+    if(matches)[self clearFind:nil];
     canvas.valid=NO;cols=x;rows=y;offset=0;first=-1;
     if(vt){
         vterm_set_size(vt,rows,cols);
@@ -192,7 +224,28 @@ static NSString *glyph(VTermScreenCell c){
         [self setNeedsDisplay:YES];
     }
 }
--(void)windowDidResize:(NSNotification*)n{[self layoutGrid];}
+-(void)setFrameSize:(NSSize)size{
+    [super setFrameSize:size];
+    if(vt){[self layoutGrid];[self setNeedsDisplay:YES];}
+}
+-(void)viewWillMoveToWindow:(NSWindow*)w{
+    if(!w)detachGL(&presenter);
+    [super viewWillMoveToWindow:w];
+}
+-(void)tick:(NSTimer*)timer{
+    if(![[self window] isKeyWindow]||[[self window]firstResponder]!=self||offset||!cursor)return;
+    blinkOff=!blinkOff;manualChange=YES;[self setNeedsDisplay:YES];
+}
+-(void)configureDisplay{
+    [blinkTimer invalidate];blinkTimer=nil;blinkOff=NO;
+    if([Defaults boolForKey:@"Blink"])
+        blinkTimer=[NSTimer scheduledTimerWithTimeInterval:0.6 target:self selector:@selector(tick:) userInfo:nil repeats:YES];
+    VTermColor fg=color(FG),bg=color(BG);
+    vterm_screen_set_default_colors(screen,&fg,&bg);
+    unsigned dark[]={0x202632,0xf57886,0x83d8aa,0xecc582,0x75afff,0xcba6ff,0x66d4db,0xd7e2ee,0x758499,0xff99a5,0xa0eac0,0xffda98,0x9bc5ff,0xe1baff,0x95edf1,0xffffff};
+    unsigned light[]={0x18202c,0xa52a38,0x20613a,0x875500,0x12488a,0x672099,0x00646a,0x546370,0x707070,0xc52c38,0x128734,0x936300,0x2659bb,0x893eb5,0x007788,0xffffff};
+    for(int i=0;i<16;i++){VTermColor c=color(theme==2?light[i]:dark[i]);vterm_state_set_palette_color(vterm_obtain_state(vt),i,&c);}
+}
 -(void)changeSize:(int)x{
     discardFrame(&canvas);[font release];px=MAX(10,MIN(x,36));[self metrics];[self layoutGrid];[self setNeedsDisplay:YES];
 }
@@ -213,22 +266,21 @@ static NSString *glyph(VTermScreenCell c){
     vterm_screen_set_unrecognised_fallbacks(screen,&extra,self);
     vterm_output_set_callback(vt,output,self);
     vterm_screen_reset(screen,1);
-    VTermColor fg=color(FG),bg=color(BG);
-    vterm_screen_set_default_colors(screen,&fg,&bg);
-    unsigned pal[]={0x202632,0xf57886,0x83d8aa,0xecc582,0x75afff,0xcba6ff,0x66d4db,0xd7e2ee,0x758499,0xff99a5,0xa0eac0,0xffda98,0x9bc5ff,0xe1baff,0x95edf1,0xffffff};
-    for(int i=0;i<16;i++){VTermColor c=color(pal[i]);vterm_state_set_palette_color(vterm_obtain_state(vt),i,&c);}
+    [self configureDisplay];
+    session=[[NSDictionary alloc]initWithObjectsAndKeys:launchProfile?:[NSDictionary dictionary],@"Profile",
+        [NSNumber numberWithBool:fileTransfer],@"SFTP",directory?:@"",@"Directory",nil];
+    caption=[(remote?:@"Локальный") copy];
     struct winsize ws={rows,cols,cols*cw,rows*ch};
     const char *path=[startProgram fileSystemRepresentation];
     const char *dst=[remote UTF8String],*service=[port UTF8String];
     const char *key=[identity fileSystemRepresentation],*cwd=[directory fileSystemRepresentation],*program=[localTool fileSystemRepresentation];
     BOOL agent=[[NSUserDefaults standardUserDefaults] boolForKey:@"Agent"];
     isSSH=dst!=NULL;
-    if(dst)[[self window] setTitle:[@"TurboNal   —   " stringByAppendingString:remote]];
     pid=forkpty(&fd,NULL,NULL,&ws);
     if(pid==0){
         signal(SIGCHLD,SIG_DFL);
         setenv("TERM","xterm-256color",1);setenv("COLORTERM","truecolor",1);
-        setenv("TERM_PROGRAM","TurboNal",1);setenv("LANG","en_US.UTF-8",1);
+        setenv("TERM_PROGRAM","TurboNall",1);setenv("LANG","en_US.UTF-8",1);
         setenv("PATH","/opt/local/bin:/opt/local/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",1);
         if(!cwd||chdir(cwd)<0)chdir(getenv("HOME"));
         setenv("PS1","\\[\033[38;5;80m\\]\\u@\\h\\[\033[0m\\]  \\[\033[38;5;111m\\]\\w\\[\033[0m\\]  \\$ ",1);
@@ -247,14 +299,14 @@ static NSString *glyph(VTermScreenCell c){
         else execl("/bin/bash","bash","-i",(char*)0);
         _exit(127);
     }
-    if(pid<0){NSRunAlertPanel(@"TurboNal",@"Не удалось запустить терминал",nil,nil,nil);return;}
+    if(pid<0){NSRunAlertPanel(@"TurboNall",@"Не удалось запустить терминал",nil,nil,nil);return;}
     fcntl(fd,F_SETFL,O_NONBLOCK);fcntl(fd,F_SETFD,FD_CLOEXEC);
-    if(pipe(wake)<0){NSRunAlertPanel(@"TurboNal",@"Не удалось запустить обработку ввода",nil,nil,nil);return;}
+    if(pipe(wake)<0){NSRunAlertPanel(@"TurboNall",@"Не удалось запустить обработку ввода",nil,nil,nil);return;}
     for(int i=0;i<2;i++){fcntl(wake[i],F_SETFD,FD_CLOEXEC);fcntl(wake[i],F_SETFL,O_NONBLOCK);}
     int copy=dup(fd);
     if(copy<0||copy>=FD_SETSIZE||wake[0]>=FD_SETSIZE){
         if(copy>=0)close(copy);close(wake[0]);close(wake[1]);
-        NSRunAlertPanel(@"TurboNal",@"Слишком много открытых файлов",nil,nil,nil);return;
+        NSRunAlertPanel(@"TurboNall",@"Слишком много открытых файлов",nil,nil,nil);return;
     }
     fcntl(copy,F_SETFD,FD_CLOEXEC);
     monitoring=YES;
@@ -322,14 +374,15 @@ static NSString *glyph(VTermScreenCell c){
         else {
             if(pid>0 && isSSH){
                 [self stopIO];close(fd);fd=-1;pid=0;
-                const char *msg="\r\n\033[0m[Сеанс завершён. ⌘W — закрыть окно, ⌘K — подключиться.]\r\n";
+                const char *msg="\r\n\033[0m[Сеанс завершён. ⌘W — закрыть, ⌘R — повторить.]\r\n";
                 vterm_input_write(vt,msg,strlen(msg));vterm_screen_flush_damage(screen);[self refreshFrame];
                 [self setNeedsDisplay:YES];return;
             }
-            [[self window] performClose:nil];return;
+            closeTerminal(self);return;
         }
     }
     if(changed){
+        if(matches)[self clearFind:nil];
         vterm_screen_flush_damage(screen);
         [self refreshFrame];
     }
@@ -337,6 +390,7 @@ static NSString *glyph(VTermScreenCell c){
 -(void)windowDidBecomeKey:(NSNotification*)n{if(vt)vterm_state_focus_in(vterm_obtain_state(vt));}
 -(void)windowDidResignKey:(NSNotification*)n{if(vt)vterm_state_focus_out(vterm_obtain_state(vt));}
 -(void)windowWillClose:(NSNotification*)n{
+    [blinkTimer invalidate];blinkTimer=nil;
     detachGL(&presenter);
     [self stopIO];
     if(fd>=0){close(fd);fd=-1;}
@@ -346,6 +400,7 @@ static NSString *glyph(VTermScreenCell c){
     detachGL(&presenter);[self stopIO];discardFrame(&canvas);
     if(vt)vterm_free(vt);
     [tiles release];[params release];[packet release];[payload release];
+    [session release];[caption release];[matchStatus release];[marks release];[matches release];
     [queryText release];[history release];[queue release];[cache release];[font release];[super dealloc];
 }
 -(VTermScreenCell)cell:(int)r col:(int)c{
@@ -398,7 +453,7 @@ static NSString *glyph(VTermScreenCell c){
             ink(g,fg);
             if(a.attrs.underline)CGContextFillRect(g,CGRectMake(x,y+1,w,1));
             if(a.attrs.strike)CGContextFillRect(g,CGRectMake(x,y+ch/2,w,1));
-            if(shapeHere>=2){ink(g,0x8de4d2);CGContextFillRect(g,CGRectMake(x,y,shapeHere==2?w:2,shapeHere==2?2:ch));}
+            if(shapeHere>=2){ink(g,carets[caretColor]);CGContextFillRect(g,CGRectMake(x,y,shapeHere==2?w:2,shapeHere==2?2:ch));}
 }
 #include "Render.h"
 #include "Search.h"
@@ -408,6 +463,7 @@ static NSString *glyph(VTermScreenCell c){
 -(void)keyDown:(NSEvent*)e{
     NSString *s=[e charactersIgnoringModifiers];if(![s length])return;
     unsigned u=[s characterAtIndex:0],f=[e modifierFlags];
+    if(matches&&u==27){[self clearFind:nil];return;}
     if(f&NSCommandKeyMask){[super keyDown:e];return;}
     int m=((f&NSControlKeyMask)?4:0)|((f&NSAlternateKeyMask)?2:0)|((f&NSShiftKeyMask)?1:0);
     // Ctrl shortcuts in a Cyrillic layout use their physical ANSI positions.
@@ -445,7 +501,17 @@ static NSString *glyph(VTermScreenCell c){
 }
 -(void)paste:(id)sender{
     NSString *s=[[NSPasteboard generalPasteboard] stringForType:NSStringPboardType];
-    if(!s)return;
+    [self insertTextSafely:s];
+}
+-(void)insertTextSafely:(NSString*)s{
+    if(![s length]||fd<0)return;
+    if([s rangeOfCharacterFromSet:[NSCharacterSet newlineCharacterSet]].location!=NSNotFound){
+        NSAlert *alert=[[[NSAlert alloc]init]autorelease];
+        [alert setMessageText:@"Вставить текст с переносами строк?"];
+        [alert setInformativeText:[@"Оболочка может сразу выполнить команды.\n" stringByAppendingString:[s substringToIndex:MIN(400,[s length])]]];
+        [alert addButtonWithTitle:@"Отменить"];[alert addButtonWithTitle:@"Вставить"];
+        if([alert runModal]!=NSAlertSecondButtonReturn||fd<0)return;
+    }
     [self scroll:-offset];
     s=[s stringByReplacingOccurrencesOfString:@"\033" withString:@""];
     vterm_keyboard_start_paste(vt);[self send:[s UTF8String] length:[s lengthOfBytesUsingEncoding:NSUTF8StringEncoding]];vterm_keyboard_end_paste(vt);
@@ -472,6 +538,7 @@ static NSString *glyph(VTermScreenCell c){
     return r*cols+c;
 }
 -(void)mouseDown:(NSEvent*)e{
+    [[self window]makeFirstResponder:self];updateCaption(self);
     dragging=!mouse||([e modifierFlags]&NSShiftKeyMask);
     int i=[self point:e report:!dragging];
     if(dragging){first=last=i;manualChange=YES;[self setNeedsDisplay:YES];}
@@ -490,13 +557,17 @@ static NSString *glyph(VTermScreenCell c){
     else [self scroll:d>0?n:-n];
 }
 @end
+#include "Workspace.h"
 #include "Controls.h"
+#include "Files.h"
 static NSMenu *menu(NSString *name){
     NSMenu *m=[[[NSMenu alloc] initWithTitle:name] autorelease];
     NSMenuItem *item=[[NSApp mainMenu] addItemWithTitle:name action:NULL keyEquivalent:@""];
     [item setSubmenu:m];return m;
 }
 @implementation App
+#include "Settings.h"
+#include "Library.h"
 #include "Profiles.h"
 -(void)installRecent:(NSMenu*)m{
     recent=[[NSMenu alloc] initWithTitle:@"Недавние SSH"];
@@ -524,17 +595,20 @@ static NSMenu *menu(NSString *name){
     else NSRunAlertPanel(@"Папка ~/.ssh ещё не создана",@"Здесь можно хранить конфигурацию OpenSSH и ключи.",nil,nil,nil);
 }
 -(void)newWindow:(id)sender{
-    NSRect frame=[[NSScreen mainScreen] visibleFrame];
-    NSWindow *win=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,MIN(1100,frame.size.width-40),MIN(650,frame.size.height-48)) styleMask:NSTitledWindowMask|NSClosableWindowMask|NSMiniaturizableWindowMask|NSResizableWindowMask backing:NSBackingStoreBuffered defer:NO];
-    [win setMinSize:NSMakeSize(360,190)];[win setTitle:@"TurboNal"];
-    Terminal *v=[[Terminal alloc] initWithFrame:[[win contentView] bounds]];
-    [win setContentView:v];[win setAcceptsMouseMovedEvents:YES];
-    [win center];
-    if(![win setFrameAutosaveName:@"AirTermMain"]&&[NSApp keyWindow]){
-        NSRect f=[[NSApp keyWindow] frame];
-        [win setFrame:NSOffsetRect(f,16,-16) display:NO];
-    }
-    [v start];[win setDelegate:v];startProgram=nil;remote=nil;port=nil;identity=nil;directory=nil;localTool=nil;fileTransfer=NO;[win makeFirstResponder:v];[win makeKeyAndOrderFront:nil];[v release];
+    Workspace *w=newWorkspace();
+    [w addSession:NO];[w makeKeyAndOrderFront:nil];
+}
+-(void)newTab:(id)sender{
+    Workspace *w=currentWorkspace();
+    if(w)[w addSession:NO];else [self newWindow:nil];
+}
+-(void)closeActive:(id)sender{
+    Workspace *w=currentWorkspace();
+    if(w)closeTerminal([w active]);else [[NSApp keyWindow]performClose:nil];
+}
+-(NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)app{
+    if(![self allowDiscard])return NSTerminateCancel;
+    saveWindows();return NSTerminateNow;
 }
 -(void)connectSSH:(id)sender{
     NSAlert *a=[[[NSAlert alloc] init] autorelease];
@@ -561,14 +635,16 @@ static NSMenu *menu(NSString *name){
     }
 }
 -(void)applicationDidFinishLaunching:(NSNotification*)n{
-    hosts=[[NSMutableArray alloc]initWithArray:[Defaults arrayForKey:@"Servers"]];
+    loadStyle();
+    hosts=[[NSMutableArray alloc]initWithArray:[Defaults arrayForKey:@"Servers"]?:[NSArray array]];
     NSString *last=[Defaults stringForKey:@"Host"];
     if(![Defaults objectForKey:@"Servers"]&&[last length]){
         [hosts addObject:[NSDictionary dictionaryWithObjectsAndKeys:last,@"Name",last,@"Host",[Defaults stringForKey:@"Port"]?:@"",@"Port",nil]];
         [self persist];
     }
     [self rebuildRecent];[NSApp setServicesProvider:self];
-    if(!startProgram&&[Defaults boolForKey:@"StartBook"])[self showBook:nil];else [self newWindow:nil];
+    BOOL restored=!startProgram&&[Defaults boolForKey:@"Restore"]&&restoreWindows();
+    if(!startProgram&&[Defaults boolForKey:@"StartBook"])[self showBook:nil];else if(!restored)[self newWindow:nil];
     [NSApp activateIgnoringOtherApps:YES];
 }
 -(BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication*)app{return YES;}
@@ -586,27 +662,34 @@ int main(int argc,char **argv){
     NSString *file=[[NSBundle mainBundle] pathForResource:@"Mono" ofType:@"ttf"];
     if(file)CTFontManagerRegisterFontsForURL((CFURLRef)[NSURL fileURLWithPath:file],kCTFontManagerScopeProcess,NULL);
     App *app=[App new];[NSApp setDelegate:app];[NSApp setMainMenu:[[[NSMenu alloc] initWithTitle:@""] autorelease]];
-    NSMenu *m=menu(@"TurboNal");
-    [m addItemWithTitle:@"О программе TurboNal" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""];
+    NSMenu *m=menu(@"TurboNall");
+    [m addItemWithTitle:@"О программе TurboNall" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""];
     [m addItem:[NSMenuItem separatorItem]];
     [[m addItemWithTitle:@"Настройки…" action:@selector(preferences:) keyEquivalent:@","]setTarget:app];
     [m addItem:[NSMenuItem separatorItem]];
-    [m addItemWithTitle:@"Скрыть TurboNal" action:@selector(hide:) keyEquivalent:@"h"];
-    [m addItemWithTitle:@"Завершить TurboNal" action:@selector(terminate:) keyEquivalent:@"q"];
+    [m addItemWithTitle:@"Скрыть TurboNall" action:@selector(hide:) keyEquivalent:@"h"];
+    [m addItemWithTitle:@"Завершить TurboNall" action:@selector(terminate:) keyEquivalent:@"q"];
     m=menu(@"Сеанс");[[m addItemWithTitle:@"Новое окно" action:@selector(newWindow:) keyEquivalent:@"n"] setTarget:app];
     [[m addItemWithTitle:@"Открыть папку…" action:@selector(openDirectory:) keyEquivalent:@"o"]setTarget:app];
     [m addItem:[NSMenuItem separatorItem]];
     [[m addItemWithTitle:@"Серверы…" action:@selector(showBook:) keyEquivalent:@"b"]setTarget:app];
     [[m addItemWithTitle:@"Подключиться по SSH…" action:@selector(connectSSH:) keyEquivalent:@"k"] setTarget:app];
+    [[m addItemWithTitle:@"Новая вкладка" action:@selector(newTab:) keyEquivalent:@"t"]setTarget:app];
+    [m addItemWithTitle:@"Разделить вкладку" action:@selector(splitPane:) keyEquivalent:@"d"];
+    [m addItemWithTitle:@"Следующая вкладка" action:@selector(nextTab:) keyEquivalent:@"]"];
+    [m addItemWithTitle:@"Предыдущая вкладка" action:@selector(previousTab:) keyEquivalent:@"["];
+    [m addItemWithTitle:@"Переподключиться" action:@selector(reconnect:) keyEquivalent:@"r"];
     [app installRecent:m];
     [[m addItemWithTitle:@"Показать ~/.ssh в Finder" action:@selector(openConfig:) keyEquivalent:@""]setTarget:app];
     [m addItem:[NSMenuItem separatorItem]];
-    [m addItemWithTitle:@"Закрыть окно" action:@selector(performClose:) keyEquivalent:@"w"];
+    [[m addItemWithTitle:@"Закрыть панель или вкладку" action:@selector(closeActive:) keyEquivalent:@"w"]setTarget:app];
     m=menu(@"Правка");[m addItemWithTitle:@"Скопировать" action:@selector(copy:) keyEquivalent:@"c"];
     [m addItemWithTitle:@"Вставить" action:@selector(paste:) keyEquivalent:@"v"];
     [m addItem:[NSMenuItem separatorItem]];
     [m addItemWithTitle:@"Найти…" action:@selector(showFind:) keyEquivalent:@"f"];
     [m addItemWithTitle:@"Найти ещё" action:@selector(findNext:) keyEquivalent:@"g"];
+    [m addItemWithTitle:@"Завершить поиск" action:@selector(clearFind:) keyEquivalent:@""];
+    [[m addItemWithTitle:@"Избранные команды…" action:@selector(snippets:) keyEquivalent:@"j"]setTarget:app];
     [m addItemWithTitle:@"Очистить историю прокрутки" action:@selector(clearScrollback:) keyEquivalent:@""];
     m=menu(@"Вид");[m addItemWithTitle:@"Увеличить шрифт" action:@selector(bigger:) keyEquivalent:@"="];
     [m addItemWithTitle:@"Уменьшить шрифт" action:@selector(smaller:) keyEquivalent:@"-"];

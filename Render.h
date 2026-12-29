@@ -18,6 +18,7 @@
     }
     VTermPos pos;vterm_state_get_cursorpos(vterm_obtain_state(vt),&pos);
     int top=[self bounds].size.height-PAD;
+    BOOL active=!owner||[owner firstResponder]==self;
     memset(f->next,0,rows*cols*sizeof(PixelCell));
     for(int i=0;i<rows*cols;i++){
         int r=i/cols,c=i%cols;
@@ -25,12 +26,14 @@
         if(!offset)vterm_screen_get_cell(screen,(VTermPos){r,c},&d->cell);
         else d->cell=[self cell:r col:c];
         VTermScreenCell *a=&d->cell;
-        d->fg=rgb(screen,a->fg);d->bg=rgb(screen,a->bg);
+        d->fg=VTERM_COLOR_IS_DEFAULT_FG(&a->fg)?FG:rgb(screen,a->fg);
+        d->bg=VTERM_COLOR_IS_DEFAULT_BG(&a->bg)?BG:rgb(screen,a->bg);
         if(a->attrs.reverse){unsigned tmp=d->fg;d->fg=d->bg;d->bg=tmp;}
+        if(marks&&[marks containsIndex:([history count]-offset)*cols+i]){d->bg=0xf5c764;d->fg=0x141414;}
         if(first>=0&&i>=MIN(first,last)&&i<=MAX(first,last)){d->bg=0x34537e;d->fg=0xffffff;}
-        if(!offset&&cursor&&pos.row==r&&pos.col==c){
-            d->caret=shape?:1;
-            if(d->caret==1){d->bg=0x8de4d2;d->fg=BG;}
+        if(active&&!offset&&!blinkOff&&cursor&&pos.row==r&&pos.col==c){
+            d->caret=caretShape?:shape?:1;
+            if(d->caret==1){d->bg=carets[caretColor];d->fg=BG;}
         }
     }
     // Move existing rows only when the scrollback callback signals a full scroll.
@@ -98,7 +101,7 @@
     if(!vt)return;
     if(!canvas.valid||first>=0||offset||manualChange){[self refreshFrame];manualChange=NO;}
     int top=[self bounds].size.height-PAD;
-    if(!offset&&![tiles count]&&wantsGPU()&&present(&presenter,self,&canvas,PAD,top,BG))return;
+    if(!offset&&![tiles count]&&[[self window]alphaValue]>=1&&wantsGPU()&&present(&presenter,self,&canvas,PAD,top,BG))return;
     detachGL(&presenter);
     if(canvas.valid){
         CGImageRef pic=CGBitmapContextCreateImage(canvas.ctx);

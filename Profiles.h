@@ -1,50 +1,10 @@
--(void)preferences:(id)sender{
-    if(!prefs){
-        prefs=panel(@"Настройки TurboNal",520,352);
-        NSView *v=[prefs contentView];
-        label(v,22,307,300,@"Отображение",15,YES);
-        label(v,22,266,155,@"Рендеринг",13,NO);
-        renderChoice=popup(v,178,266,314,[NSArray arrayWithObjects:@"Авто",@"CPU · Core Graphics",@"GPU · OpenGL",nil]);
-        [renderChoice setTarget:self];[renderChoice setAction:@selector(describeMode:)];
-        powerLabel=label(v,181,241,320,@"",11,NO);
-        label(v,22,207,150,@"Размер шрифта",13,NO);
-        sizeChoice=popup(v,178,207,104,[NSArray array]);
-        for(int i=10;i<=36;i++)[sizeChoice addItemWithTitle:[NSString stringWithFormat:@"%d пт",i]];
-        label(v,296,207,209,@"JetBrains Mono Nerd Font",12,NO);
-        label(v,22,169,150,@"История прокрутки",13,NO);
-        historyChoice=popup(v,178,169,202,[NSArray arrayWithObjects:@"1 000 строк",@"4 000 строк",@"10 000 строк",@"20 000 строк",nil]);
-        divider(v,22,153,474);
-        agent=button(v,self,21,111,478,@"Добавлять ключи в SSH Agent при подключении",NULL);
-        startup=button(v,self,21,80,480,@"При запуске открывать список серверов",NULL);
-        [agent setButtonType:NSSwitchButton];[startup setButtonType:NSSwitchButton];
-        divider(v,22,64,474);
-        button(v,self,256,15,114,@"Отменить",@selector(cancelPanel:));
-        [button(v,self,366,15,135,@"Применить",@selector(apply:)) setKeyEquivalent:@"\r"];
-    }
-    [renderChoice selectItemAtIndex:[Defaults integerForKey:@"Renderer"]];
-    [sizeChoice selectItemAtIndex:[Defaults integerForKey:@"Size"]-10];
-    [historyChoice selectItemAtIndex:[Defaults integerForKey:@"HistoryIndex"]];
-    [agent setState:[Defaults boolForKey:@"Agent"]];[startup setState:[Defaults boolForKey:@"StartBook"]];
-    [self describeMode:nil];[prefs makeKeyAndOrderFront:nil];
-}
--(void)describeMode:(id)sender{
-    int m=[renderChoice indexOfSelectedItem];
-    [powerLabel setStringValue:m==0?@"От батареи — CPU, от сети — GPU.":m==1?@"Экономнее на MacBook Air 2010.":@"Вывод через OpenGL. При ошибке включится CPU."];
-}
--(void)cancelPanel:(id)sender{[[sender window] close];}
--(void)apply:(id)sender{
-    [Defaults setInteger:[renderChoice indexOfSelectedItem] forKey:@"Renderer"];
-    [Defaults setInteger:[sizeChoice indexOfSelectedItem]+10 forKey:@"Size"];
-    [Defaults setInteger:[historyChoice indexOfSelectedItem] forKey:@"HistoryIndex"];
-    [Defaults setBool:[agent state] forKey:@"Agent"];[Defaults setBool:[startup state] forKey:@"StartBook"];
-    [Defaults synchronize];settingsChanged(YES);[prefs close];
-}
 -(void)showBook:(id)sender{
     if(!book){
-        book=panel(@"Серверы",728,400);
+        book=panel(@"Серверы",728,510);
+        [book setDelegate:(id)self];
         NSView *v=[book contentView];
-        label(v,20,354,210,@"Мои серверы",15,YES);
-        NSScrollView *sc=[[[NSScrollView alloc] initWithFrame:NSMakeRect(20,66,214,278)] autorelease];
+        label(v,20,464,210,@"Мои серверы",15,YES);
+        NSScrollView *sc=[[[NSScrollView alloc] initWithFrame:NSMakeRect(20,110,214,320)] autorelease];
         [sc setBorderType:NSBezelBorder];[sc setHasVerticalScroller:YES];[sc setAutohidesScrollers:YES];
         list=[[[NSTableView alloc] initWithFrame:[[sc contentView] bounds]] autorelease];
         NSTableColumn *col=[[[NSTableColumn alloc]initWithIdentifier:@"name"] autorelease];
@@ -52,48 +12,66 @@
         [list setRowHeight:24];[list setUsesAlternatingRowBackgroundColors:YES];
         [list setDataSource:self];[list setDelegate:self];[list setTarget:self];[list setDoubleAction:@selector(join:)];
         [sc setDocumentView:list];[v addSubview:sc];
-        button(v,self,14,18,114,@"Добавить",@selector(blank:));
-        button(v,self,124,18,115,@"Удалить",@selector(remove:));
-        label(v,260,354,410,@"Профиль подключения",15,YES);
-        label(v,260,316,100,@"Название",13,NO);
-        titleField=field(v,360,318,344,@"Например, Домашний сервер");
-        label(v,260,275,96,@"Адрес",13,NO);
-        hostField=field(v,360,277,262,@"user@host или SSH alias");
-        portField=field(v,632,277,72,@"Порт");
-        label(v,360,250,352,@"По умолчанию порт берётся из настроек OpenSSH.",11,NO);
-        label(v,260,211,95,@"SSH-ключ",13,NO);
-        keyField=field(v,360,213,233,@"Из ~/.ssh/config или SSH Agent");
-        button(v,self,595,207,114,@"Выбрать…",@selector(chooseKey:));
-        label(v,260,177,451,@"Сохраняется только путь к ключу. Пароль запрашивает OpenSSH.",11,NO);
-        divider(v,260,164,445);
-        pingButton=button(v,self,253,118,100,@"Ping",@selector(ping:));
-        feedback=label(v,357,121,353,@"",12,NO);
-        button(v,self,253,76,237,@"Импорт из ~/.ssh/config",@selector(importHosts:));
-        button(v,self,574,76,135,@"Сохранить",@selector(save:));
-        divider(v,260,65,445);
-        button(v,self,456,18,101,@"SFTP",@selector(transfer:));
-        [button(v,self,555,18,154,@"Подключиться",@selector(join:))setKeyEquivalent:@"\r"];
-        [book setInitialFirstResponder:hostField];
+        button(v,self,14,68,114,@"Добавить",@selector(blank:));
+        button(v,self,124,68,115,@"Удалить",@selector(remove:));
+        label(v,260,464,410,@"Профиль подключения",15,YES);
+        label(v,260,426,100,@"Название",13,NO);
+        titleField=field(v,360,428,344,@"Например, Домашний сервер");
+        label(v,260,385,96,@"Адрес",13,NO);
+        hostField=field(v,360,387,262,@"user@host или SSH alias");
+        portField=field(v,632,387,72,@"Порт");
+        label(v,360,360,352,@"По умолчанию порт берётся из настроек OpenSSH.",11,NO);
+        label(v,260,324,95,@"SSH-ключ",13,NO);
+        keyField=field(v,360,326,233,@"Из ~/.ssh/config или SSH Agent");
+        button(v,self,595,320,114,@"Выбрать…",@selector(chooseKey:));
+        label(v,260,295,451,@"Сохраняется только путь к ключу. Пароль запрашивает OpenSSH.",11,NO);
+        divider(v,260,197,445);
+        pingButton=button(v,self,253,154,100,@"Ping",@selector(ping:));
+        feedback=label(v,260,120,445,@"",12,NO);
+        button(v,self,253,68,237,@"Импорт из ~/.ssh/config",@selector(importHosts:));
+        button(v,self,574,68,135,@"Сохранить",@selector(save:));
+        divider(v,20,55,685);
+        button(v,self,303,12,126,@"SFTP (CLI)",@selector(transfer:));
+        [button(v,self,555,12,154,@"Подключиться",@selector(join:))setKeyEquivalent:@"\r"];
+        filter=field(v,20,434,214,@"Поиск по имени, группе, ★");[filter setDelegate:(id)self];
+        label(v,260,261,91,@"Группа",13,NO);
+        groupField=field(v,360,262,344,@"Например, Работа");
+        label(v,260,222,90,@"Метка",13,NO);
+        tagChoice=popup(v,360,222,164,[NSArray arrayWithObjects:@"Без метки",@"● Production",@"● Dev",@"● Test",nil]);
+        favorite=button(v,self,546,220,155,@"★ Избранное",NULL);[favorite setButtonType:NSSwitchButton];
+        button(v,self,13,12,156,@"Импорт файла…",@selector(importFile:));
+        button(v,self,166,12,130,@"Экспорт…",@selector(exportFile:));
+        button(v,self,350,154,197,@"Проверить порт SSH",@selector(checkPort:));
+        button(v,self,425,12,132,@"Файлы SFTP…",@selector(files:));
+        [book setInitialFirstResponder:hostField];[self refreshList:nil];
         if([hosts count])[list selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
         else [self blank:nil];
     }
     [book makeKeyAndOrderFront:nil];
 }
--(NSInteger)numberOfRowsInTableView:(NSTableView*)table{return [hosts count];}
+-(NSInteger)numberOfRowsInTableView:(NSTableView*)table{return [visible count];}
 -(id)tableView:(NSTableView*)table objectValueForTableColumn:(NSTableColumn*)column row:(NSInteger)row{
-    return [[hosts objectAtIndex:row] objectForKey:@"Name"];
+    NSDictionary *d=[visible objectAtIndex:row];
+    NSString *g=[d objectForKey:@"Group"];
+    return [NSString stringWithFormat:@"%@%@%@",[[d objectForKey:@"Star"]boolValue]?@"★ ":@"",[g length]?[g stringByAppendingString:@" / "]:@"",profileTitle(d)];
 }
 -(void)tableViewSelectionDidChange:(NSNotification*)note{
-    NSInteger i=[list selectedRow];if(i<0||i>=(NSInteger)[hosts count])return;
-    NSDictionary *d=[hosts objectAtIndex:i];
+    if(rebuilding)return;
+    NSInteger i=[list selectedRow];if(i<0||i>=(NSInteger)[visible count])return;
+    NSDictionary *d=[visible objectAtIndex:i];
+    [groupField setStringValue:[d objectForKey:@"Group"]?:@""];
+    [favorite setState:[[d objectForKey:@"Star"]boolValue]];
+    [tagChoice selectItemAtIndex:MAX(0,[tagChoice indexOfItemWithTitle:[d objectForKey:@"Tag"]?:@""])];
     [titleField setStringValue:[d objectForKey:@"Name"]];[hostField setStringValue:[d objectForKey:@"Host"]];
     [portField setStringValue:[d objectForKey:@"Port"]?:@""];[keyField setStringValue:[d objectForKey:@"Key"]?:@""];
-    [feedback setStringValue:@""];
+    [feedback setStringValue:@""];[self rememberFields];
 }
 -(void)blank:(id)sender{
+    if(![self allowDiscard])return;
+    [groupField setStringValue:@""];[favorite setState:0];[tagChoice selectItemAtIndex:0];
     [list deselectAll:nil];[titleField setStringValue:@""];[hostField setStringValue:@""];
     [portField setStringValue:@""];[keyField setStringValue:@""];[feedback setStringValue:@"Новый профиль"];
-    [book makeFirstResponder:titleField];
+    [self rememberFields];[book makeFirstResponder:titleField];
 }
 -(void)chooseKey:(id)sender{
     NSOpenPanel *p=[NSOpenPanel openPanel];[p setCanChooseDirectories:NO];[p setAllowsMultipleSelection:NO];
@@ -102,7 +80,7 @@
         [keyField setStringValue:[p filename]];
 }
 -(void)persist{
-    [Defaults setObject:hosts forKey:@"Servers"];[Defaults synchronize];[list reloadData];
+    [Defaults setObject:hosts forKey:@"Servers"];[Defaults synchronize];[self refreshList:nil];
 }
 -(NSDictionary*)profile{
     NSString *h=trim([hostField stringValue]),*n=trim([portField stringValue]),*k=trim([keyField stringValue]);
@@ -112,19 +90,21 @@
     if([k length]&&(![[k stringByExpandingTildeInPath] isAbsolutePath]||![[NSFileManager defaultManager]fileExistsAtPath:[k stringByExpandingTildeInPath] isDirectory:&dir]||dir)){
         [feedback setStringValue:@"Выберите существующий файл ключа."];return nil;
     }
-    return [NSDictionary dictionaryWithObjectsAndKeys:[name length]?name:h,@"Name",h,@"Host",n,@"Port",k,@"Key",nil];
+    return [NSDictionary dictionaryWithObjectsAndKeys:[name length]?name:h,@"Name",h,@"Host",n,@"Port",k,@"Key",trim([groupField stringValue]),@"Group",
+        [NSNumber numberWithBool:[favorite state]],@"Star",[tagChoice indexOfSelectedItem]?[tagChoice titleOfSelectedItem]:@"",@"Tag",nil];
 }
 -(void)save:(id)sender{
     NSDictionary *d=[self profile];if(!d)return;
     NSInteger i=[list selectedRow];
-    if(i<0){i=[hosts count];[hosts addObject:d];}else [hosts replaceObjectAtIndex:i withObject:d];
-    [self persist];[list selectRowIndexes:[NSIndexSet indexSetWithIndex:i] byExtendingSelection:NO];
+    if(i<0)[hosts addObject:d];else [hosts replaceObjectAtIndex:[hosts indexOfObjectIdenticalTo:[visible objectAtIndex:i]] withObject:d];
+    [self rememberFields];[filter setStringValue:@""];[self persist];
+    i=[visible indexOfObjectIdenticalTo:d];[list selectRowIndexes:[NSIndexSet indexSetWithIndex:i] byExtendingSelection:NO];
     [list scrollRowToVisible:i];[feedback setStringValue:@"Профиль сохранён"];
 }
 -(void)remove:(id)sender{
     NSInteger i=[list selectedRow];if(i<0)return;
     if(NSRunAlertPanel(@"Удалить профиль?",@"Файл ключа и настройки OpenSSH останутся на диске.",@"Удалить",@"Отменить",nil)!=NSAlertDefaultReturn)return;
-    [hosts removeObjectAtIndex:i];[self persist];[self blank:nil];
+    [hosts removeObjectIdenticalTo:[visible objectAtIndex:i]];[self rememberFields];[self persist];[self blank:nil];
 }
 -(void)importHosts:(id)sender{
     NSString *cfg=[NSString stringWithContentsOfFile:[@"~/.ssh/config" stringByExpandingTildeInPath] encoding:NSUTF8StringEncoding error:NULL];
@@ -172,7 +152,13 @@
     NSMutableArray *a=[NSMutableArray arrayWithArray:[Defaults arrayForKey:@"Recent"]];
     [a removeObject:d];[a insertObject:d atIndex:0];if([a count]>8)[a removeLastObject];
     [Defaults setObject:a forKey:@"Recent"];[self rebuildRecent];
-    remote=[d objectForKey:@"Host"];port=[d objectForKey:@"Port"];identity=[[d objectForKey:@"Key"] stringByExpandingTildeInPath];fileTransfer=sftp;
+    prepareSession(d,sftp);
+    if([Defaults boolForKey:@"InTabs"]){
+        if(currentWorkspace()){[currentWorkspace() addSession:NO];return;}
+        for(Workspace *w in [NSApp windows])if([w isKindOfClass:[Workspace class]]){
+            [w addSession:NO];[w makeKeyAndOrderFront:nil];return;
+        }
+    }
     [self newWindow:nil];
 }
 -(void)rebuildRecent{

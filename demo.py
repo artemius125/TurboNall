@@ -2,7 +2,7 @@
 import base64,zlib,math,sys,colorsys
 def at(y,x,s):print(f'\033[{y};{x}H'+s,end='')
 print('\033[2J\033[H',end='')
-at(2,5,'\033[1mTurboNal   \033[0m\033[38;2;122;214;201mSnow Leopard   /   Проверка отображения\033[0m')
+at(2,5,'\033[1mTurboNall   \033[0m\033[38;2;122;214;201mSnow Leopard   /   Проверка отображения\033[0m')
 at(4,5,'Полноцветный режим    24 бита RGB')
 for i in range(110):
  r,g,b=colorsys.hsv_to_rgb(i/110,.62,.95)
